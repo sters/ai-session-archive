@@ -36,6 +36,35 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.tagpr.outputs.tagpr-tag }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
+
+      - run: bun install --frozen-lockfile
+
+      # Archive names carry the OS and architecture so that mise's github backend picks the right one.
+      - name: Build and upload executables
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64; do
+            dir="build/$target"
+            mkdir -p "$dir"
+            bun build --compile --minify --target="bun-$target" bin/ai-session-archive.ts --outfile "$dir/ai-session-archive"
+            name="ai-session-archive-${{ needs.tagpr.outputs.tagpr-tag }}-$target"
+            if [ "$target" = windows-x64 ]; then
+              (cd "$dir" && zip -q "$OLDPWD/dist/$name.zip" ai-session-archive.exe)
+            else
+              tar -czf "dist/$name.tar.gz" -C "$dir" ai-session-archive
+            fi
+          done
+          gh release upload ${{ needs.tagpr.outputs.tagpr-tag }} dist/* --repo ${{ github.repository }} --clobber
+
       - name: Publish release
         run: |
           gh api /repos/${{ github.repository }}/releases/generate-notes -f tag_name=${{ needs.tagpr.outputs.tagpr-tag }} --jq .body | gh release edit ${{ needs.tagpr.outputs.tagpr-tag }} --repo ${{ github.repository }} --draft=false --latest --notes-file=-
