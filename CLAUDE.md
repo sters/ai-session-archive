@@ -61,7 +61,9 @@ bin/ai-session-archive.ts --help
   transcripts. The one client library is FullCalendar, which `views/calendar.tsx` loads from jsDelivr the first time
   the calendar is opened.
 - `skills/session-archive/SKILL.md` and `.claude-plugin/` — the plugin. tagpr bumps the version in both
-  `package.json` and `.claude-plugin/plugin.json`.
+  `package.json` and `.claude-plugin/plugin.json`. The `publish` job in `.github/workflows/tagpr.yaml` attaches
+  `bun build --compile` executables to each release, which `mise use github:sters/ai-session-archive` installs. The
+  compiled binary embeds the web page bundle, so anything read from disk at runtime would break it.
 
 ## Conventions
 

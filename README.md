@@ -30,6 +30,23 @@ any command again (stop a running `web` first and start it again after):
 rm -rf "$(bun pm cache)"/.bunx-"$(id -u)"/ai-session-archive@github@*
 ```
 
+### With mise
+
+Each release also carries a single executable per platform (Linux and macOS on x64 and arm64, Windows on x64), built
+with `bun build --compile`, so Bun does not need to be installed. [mise](https://mise.jdx.dev) installs it from the
+GitHub release:
+
+```bash
+mise use -g github:sters/ai-session-archive
+ai-session-archive sync
+ai-session-archive web
+mise upgrade github:sters/ai-session-archive   # move to the latest release
+```
+
+To run it without adding it to a config, use `mise exec github:sters/ai-session-archive -- ai-session-archive sync`.
+A hook runs outside your interactive shell, where `mise activate` may not have put the tool on `PATH`; call it through
+`mise exec` there, or through the shim at `~/.local/share/mise/shims/ai-session-archive`.
+
 `web` only reads the database. Run `sync` (or the `SessionEnd` hook below) to bring new sessions in; the pages
 pick them up without a restart.
 
