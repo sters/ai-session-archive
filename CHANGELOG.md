@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.14](https://github.com/sters/ai-session-archive/compare/v0.1.13...v0.1.14) - 2026-12-12
+
+- Attach compiled executables to releases and update dependencies by @sters in https://github.com/sters/ai-session-archive/pull/26
+
 ## [v0.1.13](https://github.com/sters/ai-session-archive/compare/v0.1.12...v0.1.13) - 2026-11-27
 
 - Document how to update the bunx install by @sters in https://github.com/sters/ai-session-archive/pull/23
