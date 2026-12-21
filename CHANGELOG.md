@@ -1,5 +1,7 @@
 # Changelog
 
+## [v0.1.15](https://github.com/sters/ai-session-archive/compare/v0.1.14...v0.1.15) - 2026-12-21
+
 ## [v0.1.14](https://github.com/sters/ai-session-archive/compare/v0.1.13...v0.1.14) - 2026-12-12
 
 - Attach compiled executables to releases and update dependencies by @sters in https://github.com/sters/ai-session-archive/pull/26
