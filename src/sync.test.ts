@@ -234,3 +234,22 @@ test("openDb rewrites the user messages stored before userText, keeping the inde
   expect(search(db, ["! ls"], { limit: 10 })).toHaveLength(1);
   db.close();
 });
+
+test("openDb rebuilds an index that stores positions without them, keeping its rows searchable", () => {
+  dir = mkdtempSync(join(tmpdir(), "csa-"));
+  const path = join(dir, "a.sqlite");
+  const old = openDb(path);
+  old.run("DROP TABLE messages_fts");
+  old.run(
+    "CREATE VIRTUAL TABLE messages_fts USING fts5(text, content='messages', content_rowid='id', tokenize='trigram')",
+  );
+  old.run("INSERT INTO sessions (id, file_path, project_dir) VALUES ('s', 's.jsonl', 'p')");
+  old.run("INSERT INTO messages (session, role, text) VALUES (1, 'user', '注文の検索を直す')");
+  old.close();
+
+  const db = openDb(path);
+  const { sql } = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'messages_fts'").get()!;
+  expect(sql).toContain("detail=none");
+  expect(search(db, ["検索を"], { limit: 10 })).toHaveLength(1);
+  db.close();
+});

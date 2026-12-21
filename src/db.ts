@@ -76,10 +76,23 @@ export function openDb(path: string): Database {
     prs INTEGER NOT NULL,
     PRIMARY KEY (period, start)
   )`);
-  // trigram so that Japanese, which has no word boundaries, matches by substring.
-  db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    text, content='messages', content_rowid='id', tokenize='trigram'
-  )`);
+  // trigram so that Japanese, which has no word boundaries, matches by substring. Search only uses LIKE, which
+  // detail=none still serves from the index, so positions are not stored; phrase, NEAR and highlight() need them.
+  const fts = `CREATE VIRTUAL TABLE messages_fts USING fts5(
+    text, content='messages', content_rowid='id', tokenize='trigram', detail=none
+  )`;
+  const existing = db
+    .query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'messages_fts'")
+    .get();
+  if (!existing) db.run(fts);
+  else if (!existing.sql.includes("detail=none")) {
+    db.transaction(() => {
+      db.run("DROP TABLE messages_fts");
+      db.run(fts);
+      db.run("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
+    })();
+    db.run("VACUUM");
+  }
   db.run(`CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
   END`);
