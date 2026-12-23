@@ -38,7 +38,7 @@ const STYLE =
 
 const DAY_PROMPT = `You write the long-term memory of one person's work with Claude Code.
 The input names one day. Its Claude Code sessions are in files in the current directory:
-- index.md lists every session of the day: its id, whether a person drove it ("interactive") or a program did ("sdk-cli" and the like), branch, title, every working directory it was in, its time span, its message counts, the start of its first prompt and the start of its last reply, and the file holding it.
+- index.md lists every session of the day: its id, whether a person drove it ("interactive") or a program did ("sdk-cli" and the like), branch, title, every working directory it was in, its time span, its message counts, the PRs recorded for it that day, the start of its first prompt and the start of its last reply, and the file holding it.
 - sessions/<id>.md holds that session's messages of the day in order: the user's messages, Claude's replies and the tool calls Claude made (tool output is not included). Very long messages are cut short.
 ${DATA_NOTE}
 
@@ -49,7 +49,8 @@ Write a summary that lets a future Claude session recall this day without readin
 - decisions made and the reasons given for them
 - problems hit and how they were solved
 - what was left unfinished
-- identifiers worth searching for later: repositories, branches, PR and issue numbers, ticket keys, file paths, commands, error messages
+- identifiers worth searching for later: URLs, repositories, branches, PR and issue numbers, ticket keys, file paths, commands, error messages
+A later session finds this day by searching for an exact string, so an identifier left out cannot be found. For each piece of work, give every URL and ID that names it or something it produced or relied on, written exactly as in the material, with what it refers to.
 Name the session id that holds the details of each item. Leave out small talk and steps that led nowhere, unless the dead end itself is worth remembering.
 ${STYLE}`;
 
@@ -59,7 +60,7 @@ const rollupPrompt = (
 The input is the daily summaries of one ${period}, headed by the ${period}'s dates, each day headed by its date. A daily summary is grouped by project.
 ${DATA_NOTE}
 
-Write a summary of the ${period} that lets a future Claude session recall it without reading the daily summaries. Group it by project, named as in the daily summaries, and within a project by thread of work rather than by day. For each thread state what was done and how it stood at the end of the ${period}, the decisions and their reasons, and problems that took real effort. Keep the identifiers (repositories, PR numbers, ticket keys, file paths) and the session ids that a later lookup would need, and the dates on which things happened when they matter. End with what was still open.
+Write a summary of the ${period} that lets a future Claude session recall it without reading the daily summaries. Group it by project, and within a project by thread of work rather than by day. Start each project with a level-2 heading holding only its name as in the daily summaries (\`## acme/widgets\`), one heading per project; readers pull out one project's part by that heading, so put everything under a project's heading and use level-2 headings for nothing else. For each thread state what was done and how it stood at the end of the ${period}, the decisions and their reasons, and problems that took real effort. Keep the identifiers (URLs, repositories, PR numbers, ticket keys, file paths) and the session ids that a later lookup would need, and the dates on which things happened when they matter. End each project with what was still open in it.
 ${STYLE}`;
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -117,6 +118,11 @@ function dayFiles(db: Database, day: string): Record<string, string> {
     `SELECT DISTINCT json_extract(data, '$.cwd') AS cwd FROM records
      WHERE session = ? AND json_extract(data, '$.cwd') IS NOT NULL ORDER BY id`,
   );
+  const prs = db.query<{ pr: string }, [number, string]>(
+    `SELECT DISTINCT json_extract(data, '$.prRepository') || '#' || json_extract(data, '$.prNumber') AS pr FROM records
+     WHERE session = ? AND date(ts, 'localtime') = ? AND json_extract(data, '$.type') = 'pr-link'
+       AND json_extract(data, '$.prRepository') IS NOT NULL AND json_extract(data, '$.prNumber') IS NOT NULL ORDER BY id`,
+  );
   const files: Record<string, string> = {};
   let index = `# ${day}\n`;
   for (const s of sessions) {
@@ -137,6 +143,12 @@ function dayFiles(db: Database, day: string): Record<string, string> {
 ${s.entry === "cli" ? "interactive" : (s.entry ?? "unknown")}  branch: ${s.git_branch ?? "-"}  title: ${s.title ?? "-"}
 directories: ${dirs.join(", ") || "-"}
 time: ${time(rows[0]?.ts ?? null)}-${time(rows.at(-1)?.ts ?? null)}  messages: ${count("user")} user, ${count("assistant")} assistant, ${count("tool")} tool calls
+PRs: ${
+      prs
+        .all(s.rowid, day)
+        .map((p) => p.pr)
+        .join(", ") || "-"
+    }
 file: ${file}
 first prompt: ${first ? oneLine(first.text, INDEX_PROMPT_CHARS) : "-"}
 last reply: ${last ? oneLine(last.text, INDEX_REPLY_CHARS) : "-"}
@@ -254,13 +266,55 @@ export async function summarize(db: Database, generate: Generate, o: SummarizeOp
   return written;
 }
 
+// Stored in place of a summary the model declined to write, so that the period is not sent again unchanged.
+export const DECLINED = "_Not summarized: the model declined this period._";
+
+type ClaudeResult = {
+  subtype: string;
+  is_error: boolean;
+  stop_reason: string | null;
+  result?: string;
+  num_turns: number;
+  total_cost_usd: number;
+  usage: {
+    input_tokens: number;
+    cache_creation_input_tokens: number;
+    cache_read_input_tokens: number;
+    output_tokens: number;
+  };
+};
+
+// The summary in the output of `claude -p --output-format json`. Throws unless the model finished its reply:
+// a run cut short also leaves text behind, and some failures are reported only on stdout.
+export function claudeText(out: string, err: string, code: number, log?: (line: string) => void): string {
+  let r: ClaudeResult;
+  try {
+    r = JSON.parse(out);
+  } catch {
+    throw new Error(`claude exited with ${code}: ${err.trim() || out.trim()}`);
+  }
+  const u = r.usage;
+  if (u) {
+    log?.(
+      `  ${r.num_turns} turns, input ${u.input_tokens}, cache write ${u.cache_creation_input_tokens}, ` +
+        `cache read ${u.cache_read_input_tokens}, output ${u.output_tokens}, $${r.total_cost_usd.toFixed(4)}`,
+    );
+  }
+  if (r.stop_reason === "refusal") return DECLINED;
+  if (code !== 0 || r.is_error || r.subtype !== "success" || r.stop_reason !== "end_turn") {
+    const detail = r.result?.trim() || err.trim();
+    throw new Error(`claude exited with ${code} (${r.subtype}, stop reason ${r.stop_reason}): ${detail}`);
+  }
+  return r.result ?? "";
+}
+
 // Runs Claude Code headless. The transcripts are untrusted input, so the only tools are the read-only
-// ones, given only when there are files, and `dontAsk` denies them outside the directory holding the
-// files whatever permission mode the user's settings choose. Hooks are disabled so that a hook running
-// `summarize` does not start again from this run, and the session is not saved so that it does not
-// show up in the archive. It runs in a temp directory to keep the caller's project CLAUDE.md out of
+// ones, given only when there are files. `--restricted` confines them to the directory holding the files
+// and ignores the user's settings, whose allow rules `dontAsk` would honour. Hooks are disabled so that a
+// hook running `summarize` does not start again from this run, and the session is not saved so that it does
+// not show up in the archive. It runs in a temp directory to keep the caller's project CLAUDE.md out of
 // the prompt.
-export function claudeGenerate(model: string): Generate {
+export function claudeGenerate(model: string, log?: (line: string) => void): Generate {
   return async (system, input, files) => {
     const dir = mkdtempSync(join(tmpdir(), "ai-session-archive-"));
     try {
@@ -272,6 +326,9 @@ export function claudeGenerate(model: string): Generate {
         [
           "claude",
           "-p",
+          "--restricted",
+          "--output-format",
+          "json",
           "--no-session-persistence",
           "--model",
           model,
@@ -292,8 +349,7 @@ export function claudeGenerate(model: string): Generate {
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      if (code !== 0) throw new Error(`claude exited with ${code}: ${err.trim()}`);
-      return out;
+      return claudeText(out, err, code, log);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

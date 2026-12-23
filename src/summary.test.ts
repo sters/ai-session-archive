@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { openDb } from "./db";
 import type { Block, CalendarSession } from "./calendar";
 import {
+  claudeText,
+  DECLINED,
   getSummary,
   listSummaries,
   lock,
@@ -45,6 +47,9 @@ test("summarizes ended days from their session files, then weeks and months from
   message(cli, at(4, 10), "add pagination to orders");
   message(sdk, at(4, 11), "automated run");
   message(cli, at(5, 10), "today, not summarized yet");
+  const pr = JSON.stringify({ type: "pr-link", prNumber: 7, prRepository: "acme/widgets" });
+  for (const day of [4, 4, 5])
+    db.query("INSERT INTO records (session, ts, data) VALUES (?, ?, ?)").run(cli, at(day, 10), pr);
 
   const calls: string[] = [];
   const generate = async (system: string, input: string, files?: Record<string, string>) => {
@@ -61,6 +66,8 @@ test("summarizes ended days from their session files, then weeks and months from
   expect(all[0]!.text).toContain("add pagination to orders");
   expect(all[0]!.text).toContain("[11:00 user] automated run");
   expect(all[0]!.text).toMatch(/## s2\nsdk-cli .*\ndirectories: \/work\/my-app\n/);
+  expect(all[0]!.text).toContain("PRs: acme/widgets#7\n");
+  expect(all[1]!.text).toContain("PRs: -\n");
   expect(calls.join()).not.toContain("today");
 
   // Nothing changed, so nothing is written again.
@@ -220,4 +227,14 @@ test("searchSummaries returns the matching lines of the project's sections, newe
     [9, 11],
   ]);
   expect(sections(lines, "acme/widgets-old")).toEqual([[9, 11]]);
+});
+
+test("takes a summary only from a finished reply", () => {
+  const out = (o: object) =>
+    JSON.stringify({ subtype: "success", is_error: false, stop_reason: "end_turn", result: "text", ...o });
+  expect(claudeText(out({}), "", 0)).toBe("text");
+  expect(claudeText(out({ stop_reason: "refusal", result: "partial" }), "", 0)).toBe(DECLINED);
+  expect(() => claudeText(out({ stop_reason: "max_tokens" }), "", 0)).toThrow("max_tokens");
+  expect(() => claudeText(out({ is_error: true, result: "rate limited" }), "", 1)).toThrow("rate limited");
+  expect(() => claudeText("", "unknown option", 1)).toThrow("unknown option");
 });
