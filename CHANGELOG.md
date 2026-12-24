@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.17](https://github.com/sters/ai-session-archive/compare/v0.1.16...v0.1.17) - 2026-12-24
+
+- Make overlapping syncs safe and use Bun's own APIs by @sters in https://github.com/sters/ai-session-archive/pull/34
+
 ## [v0.1.16](https://github.com/sters/ai-session-archive/compare/v0.1.15...v0.1.16) - 2026-12-24
 
 - Check how summary runs end, confine them, and keep more identifiers by @sters in https://github.com/sters/ai-session-archive/pull/29
