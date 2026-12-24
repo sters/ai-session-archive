@@ -26,7 +26,7 @@ export function h(tag: string, props: Record<string, Prop> | null, ...children: 
 }
 
 export function highlight(text: string, terms: string[]): Child {
-  const words = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const words = terms.map((t) => RegExp.escape(t));
   if (words.length === 0) return text;
   return text.split(new RegExp(`(${words.join("|")})`, "i")).map((part, i) => (i % 2 ? <mark>{part}</mark> : part));
 }

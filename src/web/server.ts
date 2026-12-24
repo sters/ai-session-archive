@@ -15,7 +15,9 @@ function filter(p: URLSearchParams, defaultLimit: number): Filter {
 
 // Rejects requests whose Host is not a loopback name. A site whose domain resolves to 127.0.0.1 (DNS
 // rebinding) counts as same-origin to the browser, but its requests still carry its own domain as Host.
-function loopbackOnly<R extends Request>(handler: (req: R) => Response): (req: R) => Response {
+function loopbackOnly<R extends Request>(
+  handler: (req: R) => Response | Promise<Response>,
+): (req: R) => Response | Promise<Response> {
   return (req) => {
     const host = new URL(req.url).hostname;
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) return new Response("forbidden host", { status: 403 });
@@ -60,16 +62,16 @@ export function serve(db: Database, port: number, calendar: Calendar) {
         );
       }),
       "/api/sessions/:id": loopbackOnly((req) => Response.json(getSession(db, req.params.id))),
-      "/api/sessions/:id/events": loopbackOnly((req) => {
+      "/api/sessions/:id/events": loopbackOnly(async (req) => {
         const sessions = calendar.sessions().filter((s) => s.id === req.params.id);
-        return Response.json(eventsBetween(sessions, -Infinity, Infinity));
+        return Response.json(await eventsBetween(sessions, -Infinity, Infinity));
       }),
-      "/api/events": loopbackOnly((req) => {
+      "/api/events": loopbackOnly(async (req) => {
         const p = new URL(req.url).searchParams;
         const start = parseTime(p.get("start"));
         const end = parseTime(p.get("end"));
         if (Number.isNaN(start) || Number.isNaN(end)) return new Response("invalid start or end", { status: 400 });
-        return Response.json(eventsBetween(calendar.sessions(), start, end));
+        return Response.json(await eventsBetween(calendar.sessions(), start, end));
       }),
       "/api/events/earliest": loopbackOnly(() => {
         const starts = calendar.sessions().flatMap((s) => s.blocks.slice(0, 1).map((b) => b.start));

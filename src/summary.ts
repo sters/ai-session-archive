@@ -1,9 +1,16 @@
 import { Database, SQLiteError } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { CalendarSession } from "./calendar";
 import { totals, type Totals } from "./totals";
+
+// The DOM types that src/web references replace Bun's ReadableStream type, which has this method.
+declare global {
+  interface ReadableStream {
+    text(): Promise<string>;
+  }
+}
 
 // Summaries of each local day, week (Monday to Sunday) and month, written by an LLM and kept in the
 // `summaries` table. A day is summarized from its messages, a week and a month from their day summaries.
@@ -319,8 +326,7 @@ export function claudeGenerate(model: string, log?: (line: string) => void): Gen
     const dir = mkdtempSync(join(tmpdir(), "ai-session-archive-"));
     try {
       for (const [path, content] of Object.entries(files ?? {})) {
-        mkdirSync(dirname(join(dir, path)), { recursive: true });
-        writeFileSync(join(dir, path), content);
+        await Bun.write(join(dir, path), content);
       }
       const proc = Bun.spawn(
         [
@@ -344,11 +350,7 @@ export function claudeGenerate(model: string, log?: (line: string) => void): Gen
         ],
         { cwd: dir, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" },
       );
-      const [out, err, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
+      const [out, err, code] = await Promise.all([proc.stdout.text(), proc.stderr.text(), proc.exited]);
       return claudeText(out, err, code, log);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -480,8 +482,6 @@ export function lock(path: string): Database | null {
 // the section spans lines `from` to `to` of it, both counted from 1.
 export type SummaryHit = { period: Period; start: string; lastDay: string; from: number; to: number; lines: string };
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 // The [from, to) line ranges of a summary's sections. A section runs from a level-2 heading to the next;
 // lines before the first heading, or a whole summary without one, make a section of their own. With
 // `project`, only the sections whose heading names it as whole path segments, as `--project` matches a cwd.
@@ -490,7 +490,7 @@ export function sections(lines: string[], project?: string): [number, number][] 
   const ranges = starts.map((from, k): [number, number] => [from, starts[k + 1] ?? lines.length]);
   const name = project?.replace(/^\/+|\/+$/g, "");
   if (!name) return ranges;
-  const names = new RegExp(`(^|[^\\w.-])${escapeRegExp(name)}($|[^\\w.-])`);
+  const names = new RegExp(`(^|[^\\w.-])${RegExp.escape(name)}($|[^\\w.-])`);
   return ranges.filter(([from]) => lines[from]!.startsWith("## ") && names.test(lines[from]!));
 }
 
