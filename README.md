@@ -153,9 +153,9 @@ recall past work through the skill without reading whole transcripts.
   one fails, no further summary is started, and the next run picks up from what was written.
   A period the model declines to summarize is stored with a note saying so, and is tried again only when its input
   changes.
-- One `summarize` runs at a time. While one holds `<database>.summarize.lock`, another run, such as a second
-  session ending at the same moment, skips summarizing and says so; `sync` itself still runs. A lock left by a
-  process that is gone is taken over.
+- One `summarize` runs at a time. While one holds a lock on `<database>.summarize-lock.sqlite`, another run, such as a second
+  session ending at the same moment, skips summarizing and says so; `sync` itself still runs. The
+  lock ends with the process holding it; the file stays.
 - Subagents are left out; the session that started one already records what it was asked and what it reported.
   Sessions started through the SDK are included, since they often hold the work itself.
 - Next to each summary, `sync` stores the period's calendar figures in `period_stats`: sessions, prompts, active time,

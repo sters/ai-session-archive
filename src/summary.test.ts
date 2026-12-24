@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { openDb } from "./db";
 import type { Block, CalendarSession } from "./calendar";
 import {
@@ -159,23 +159,27 @@ test("stores calendar totals per day, week and month, splitting active time at m
   });
 });
 
-test("lock lets one process in at a time and takes over a lock whose process is gone", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "csa-")), "lock");
+test("lock lets one process in at a time and ends with the process holding it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "csa-"));
+  const path = join(dir, "lock.sqlite");
   const first = lock(path);
-  expect(first).toHaveProperty("release");
-  expect(lock(path)).toEqual({ heldBy: process.pid });
-  (first as { release: () => void }).release();
-  expect(existsSync(path)).toBe(false);
+  expect(first).not.toBeNull();
+  expect(lock(path)).toBeNull();
+  first!.close();
 
-  const gone = Bun.spawnSync(["true"]).pid;
-  writeFileSync(path, String(gone));
+  const script = `import { lock } from ${JSON.stringify(join(import.meta.dir, "summary.ts"))};
+    globalThis.held = lock(${JSON.stringify(path)});
+    console.log("locked");
+    setInterval(() => {}, 1000);`;
+  const holder = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe" });
+  await holder.stdout.getReader().read();
+  expect(lock(path)).toBeNull();
+  holder.kill("SIGKILL");
+  await holder.exited;
   const taken = lock(path);
-  expect(taken).toHaveProperty("release");
-  expect(readFileSync(path, "utf8")).toBe(String(process.pid));
-
-  writeFileSync(path, "");
-  expect(lock(path)).toEqual({ heldBy: 0 });
-  rmSync(dirname(path), { recursive: true });
+  expect(taken).not.toBeNull();
+  taken!.close();
+  rmSync(dir, { recursive: true });
 });
 
 test("searchSummaries returns the matching lines of the project's sections, newest period first", () => {

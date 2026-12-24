@@ -1,5 +1,5 @@
-import type { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { Database, SQLiteError } from "bun:sqlite";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { CalendarSession } from "./calendar";
@@ -460,41 +460,19 @@ export function listSummaries(db: Database, f: SummaryFilter): Summary[] {
     }));
 }
 
-const alive = (pid: number) => {
+// Lets one `summarize` run at a time across processes, as when several sessions end together and each runs
+// `sync --summarize`. Returns null when another process holds the lock, or a connection that holds it until
+// closed. The lock is an open write transaction, so it also ends with its process. `path` is a database of its
+// own, as holding the archive's write lock would block every `sync` meanwhile.
+export function lock(path: string): Database | null {
+  const db = new Database(path, { create: true });
   try {
-    process.kill(pid, 0);
-    return true;
+    db.run("BEGIN IMMEDIATE");
+    return db;
   } catch (err) {
-    // EPERM: the process exists but belongs to another user.
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
-const holderOf = (path: string): number | null => {
-  try {
-    return Number(readFileSync(path, "utf8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    db.close();
+    if (err instanceof SQLiteError && err.code === "SQLITE_BUSY") return null;
     throw err;
-  }
-};
-
-// Takes the lock file at `path` for this process, so that only one `summarize` runs at a time across
-// processes, as when several sessions end together and each runs `sync --summarize`. Returns its release,
-// or the pid of the process holding it. A lock whose process is gone is taken over; an empty one is being
-// written by its holder and counts as held, with pid 0.
-export function lock(path: string): { release: () => void } | { heldBy: number } {
-  for (;;) {
-    try {
-      writeFileSync(path, String(process.pid), { flag: "wx" });
-      return { release: () => holderOf(path) === process.pid && rmSync(path, { force: true }) };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    }
-    const holder = holderOf(path);
-    if (holder === null) continue;
-    if (holder === 0 || alive(holder)) return { heldBy: holder };
-    rmSync(path, { force: true });
   }
 }
 

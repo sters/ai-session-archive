@@ -225,21 +225,12 @@ export async function sync(db: Database, projectsDir: string): Promise<{ files: 
   for (const rel of files) {
     const path = join(projectsDir, rel);
     const size = statSync(path).size;
-    let state = getState.get(path);
+    const state = getState.get(path);
     const current = state?.import_version === IMPORT_VERSION;
     if (state && current && state.imported_bytes === size) continue;
     // Transcripts are append-only; a file that shrank was rewritten, so start it over.
-    if (state && (!current || state.imported_bytes > size)) {
-      db.transaction(() => {
-        deleteMessages.run(state!.rowid);
-        deleteRecords.run(state!.rowid);
-        deleteSession.run(state!.rowid);
-      })();
-      upgraded ||= !current;
-      state = null;
-    }
-
-    const start = state?.imported_bytes ?? 0;
+    const appending = state && current && state.imported_bytes < size;
+    const start = appending ? state.imported_bytes : 0;
     const bytes = await Bun.file(path).slice(start, size).bytes();
     // Stop at the last newline so a line still being written is read on the next sync.
     const end = bytes.lastIndexOf(10) + 1;
@@ -276,12 +267,24 @@ export async function sync(db: Database, projectsDir: string): Promise<{ files: 
       if (record) records.push([ts, JSON.stringify(record)]);
     }
 
-    db.transaction(() => {
-      const s = state ?? insertSession.get(...newSessionValues(path, rel))!;
-      for (const r of rows) insertMessage.run(s.rowid, r.ts, r.role, r.tool, r.text);
-      for (const [ts, data] of records) insertRecord.run(s.rowid, ts, data);
-      updateSession.run(s.rowid, cwd, branch, title, firstTs, lastTs, end, IMPORT_VERSION);
-    })();
+    // The write lock is taken before reading the state again: another sync may have imported these lines meanwhile.
+    const imported = db
+      .transaction(() => {
+        if (!Bun.deepEquals(getState.get(path), state)) return false;
+        if (state && !appending) {
+          deleteMessages.run(state.rowid);
+          deleteRecords.run(state.rowid);
+          deleteSession.run(state.rowid);
+        }
+        const s = appending ? state : insertSession.get(...newSessionValues(path, rel))!;
+        for (const r of rows) insertMessage.run(s.rowid, r.ts, r.role, r.tool, r.text);
+        for (const [ts, data] of records) insertRecord.run(s.rowid, ts, data);
+        updateSession.run(s.rowid, cwd, branch, title, firstTs, lastTs, end, IMPORT_VERSION);
+        return true;
+      })
+      .immediate();
+    if (!imported) continue;
+    if (state && !current) upgraded = true;
     changedFiles++;
     newMessages += rows.length;
   }

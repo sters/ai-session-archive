@@ -253,3 +253,29 @@ test("openDb rebuilds an index that stores positions without them, keeping its r
   expect(search(db, ["検索を"], { limit: 10 })).toHaveLength(1);
   db.close();
 });
+
+test("syncs running at the same time import each line once", async () => {
+  dir = mkdtempSync(join(tmpdir(), "csa-"));
+  const project = join(dir, "-work-repo");
+  mkdirSync(project);
+  const path = join(project, "s1.jsonl");
+  const prompt = (content: string) =>
+    line({ ...base, type: "user", timestamp: "2026-10-01T00:00:00Z", message: { content } });
+  const a = openDb(join(dir, "archive.sqlite"));
+  const b = openDb(join(dir, "archive.sqlite"));
+  const syncBoth = async () => {
+    await Promise.all([sync(a, dir), sync(b, dir)]);
+    return getSession(a, "s1").flatMap((s) => s.messages.map((m) => m.text));
+  };
+
+  writeFileSync(path, prompt("first prompt"));
+  expect(await syncBoth()).toEqual(["first prompt"]);
+  appendFileSync(path, prompt("second"));
+  expect(await syncBoth()).toEqual(["first prompt", "second"]);
+  writeFileSync(path, prompt("rewritten"));
+  expect(await syncBoth()).toEqual(["rewritten"]);
+  a.run("UPDATE sessions SET import_version = 0");
+  expect(await syncBoth()).toEqual(["rewritten"]);
+  a.close();
+  b.close();
+});
