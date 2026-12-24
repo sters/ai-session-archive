@@ -16,7 +16,7 @@ import {
   writeStats,
   type Period,
 } from "../src/summary";
-import { sync } from "../src/sync";
+import { sync, TOOL_INPUT_LIMIT } from "../src/sync";
 import { statsLine } from "../src/totals";
 import { serve } from "../src/web/server";
 
@@ -113,7 +113,7 @@ const summarizeNow = async () => {
     return;
   }
   try {
-    return await summarize(db, claudeGenerate(model), {
+    return await summarize(db, claudeGenerate(model, console.log), {
       model,
       since: values.since,
       jobs: Number(values.jobs ?? 4) || 4,
@@ -125,6 +125,10 @@ const summarizeNow = async () => {
 };
 
 const printWritten = (n: number | undefined) => n !== undefined && console.log(`wrote ${n} summaries`);
+const printNone = (what: string) =>
+  console.log(
+    `no ${what} found${values.project ? ` in ${values.project}; drop --project to search every project` : ""}`,
+  );
 
 switch (command) {
   case "sync": {
@@ -148,13 +152,12 @@ switch (command) {
     const found = new Map<string, number>();
     for (const h of messages) found.set(h.id, (found.get(h.id) ?? 0) + 1);
     const shown = new Map<string, number>();
-    const kept = messages
-      .filter((h) => {
-        const n = (shown.get(h.id) ?? 0) + 1;
-        shown.set(h.id, n);
-        return n <= PER_SESSION;
-      })
-      .slice(0, f.limit);
+    const perSession = messages.filter((h) => {
+      const n = (shown.get(h.id) ?? 0) + 1;
+      shown.set(h.id, n);
+      return n <= PER_SESSION;
+    });
+    const kept = perSession.slice(0, f.limit);
     shown.clear();
     const hits = [
       ...kept.map((h) => {
@@ -177,10 +180,17 @@ switch (command) {
     ];
     hits.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
     for (const h of hits) console.log(h.out);
+    if (hits.length === 0) printNone("matches");
+    if (perSession.length > f.limit || messages.length === f.limit * 10)
+      console.log("(older messages may be left out: add a term or raise --limit)");
+    if (hits.length > kept.length && hits.length - kept.length === Math.min(f.limit, 10))
+      console.log("(older summary sections may be left out: add a term)");
     break;
   }
   case "sessions": {
-    for (const s of listSessions(db, filter(50))) {
+    const listed = listSessions(db, filter(50));
+    if (listed.length === 0) printNone("sessions");
+    for (const s of listed) {
       const prompts = `${s.prompts} prompt${s.prompts === 1 ? "" : "s"}`;
       const title = s.title ?? (s.first_prompt ? snippet(s.first_prompt, [], true) : "");
       console.log(`${local(s.first_ts)} - ${local(s.last_ts)}  ${s.id}  ${prompts}  ${s.cwd ?? "-"}  ${title}`);
@@ -228,7 +238,8 @@ switch (command) {
         let previous: string | undefined;
         for (const m of messages) {
           const who = m.role === "tool" ? `[tool:${m.tool}]` : `[${m.role}]`;
-          const lines: (string | undefined)[] = [`${local(m.ts)} ${who}`, ...m.text.split("\n"), ""];
+          const text = m.role === "tool" && m.text.length >= TOOL_INPUT_LIMIT ? `${m.text}…` : m.text;
+          const lines: (string | undefined)[] = [`${local(m.ts)} ${who}`, ...text.split("\n"), ""];
           if (roles) {
             const repeated = m.role === "user" && m.text === previous;
             if (m.role === "user") previous = m.text;
@@ -274,6 +285,7 @@ switch (command) {
       terms: args,
       limit: values.limit ? Number(values.limit) : 10,
     });
+    if (found.length === 0) console.log("no summaries found");
     for (const s of found) {
       console.log(`# ${s.period} ${s.start}`);
       if (s.stats) console.log(statsLine(s.stats));

@@ -3,7 +3,8 @@ import { Glob } from "bun";
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-const TOOL_INPUT_LIMIT = 2000;
+// A stored tool input of this length was cut.
+export const TOOL_INPUT_LIMIT = 2000;
 
 export type Row = { ts: string | null; role: "user" | "assistant" | "tool"; tool: string | null; text: string };
 

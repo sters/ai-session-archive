@@ -128,12 +128,15 @@ recall past work through the skill without reading whole transcripts.
 - Only periods that have ended are summarized. A period is summarized again when its input changes, for example when
   a session from that day is synced late; otherwise a run that finds nothing new makes no calls.
 - Summaries are written by `claude -p` with hooks and MCP servers disabled and without saving the session, so it
-  uses your Claude Code login and the runs do not appear in the archive. A day's run has only Read, Grep and Glob, in
-  `dontAsk` permission mode, so it can read the files of that day and nothing outside their directory; weeks and
-  months run with no tools. A day takes a minute or two. On the first run, limit the range with `--since` unless you
+  uses your Claude Code login and the runs do not appear in the archive. Your user settings are ignored
+  (`--restricted`, Claude Code 2.1.248 or later), so a login or provider configured only there does not apply. A
+  day's run has only Read, Grep and Glob, confined to the directory holding that day's files; weeks and months run
+  with no tools. Each run's tokens and cost are printed. A day takes a minute or two. On the first run, limit the range with `--since` unless you
   want the whole history summarized.
 - Up to `--jobs` summaries are written at once: days first, then weeks and months, which are built from the days. If
   one fails, no further summary is started, and the next run picks up from what was written.
+  A period the model declines to summarize is stored with a note saying so, and is tried again only when its input
+  changes.
 - One `summarize` runs at a time. While one holds `<database>.summarize.lock`, another run, such as a second
   session ending at the same moment, skips summarizing and says so; `sync` itself still runs. A lock left by a
   process that is gone is taken over.
