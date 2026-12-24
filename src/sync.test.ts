@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "./db";
@@ -15,9 +15,8 @@ const base = { sessionId: "s1", cwd: "/work/repo", gitBranch: "main" };
 test("imports text and tool calls, appends incrementally, and finds Japanese substrings", async () => {
   dir = mkdtempSync(join(tmpdir(), "csa-"));
   const project = join(dir, "-work-repo");
-  mkdirSync(join(project, "s1", "subagents"), { recursive: true });
   const main = join(project, "s1.jsonl");
-  writeFileSync(
+  await Bun.write(
     main,
     line({ ...base, type: "user", timestamp: "2026-10-01T00:00:00Z", message: { content: "注文履歴が表示されない" } }) +
       line({
@@ -49,7 +48,7 @@ test("imports text and tool calls, appends incrementally, and finds Japanese sub
       '{"type":"user","message":{"content":"half writ',
   );
   const sub = join(project, "s1", "subagents", "agent-a1.jsonl");
-  writeFileSync(
+  await Bun.write(
     sub,
     line({
       ...base,
@@ -58,7 +57,10 @@ test("imports text and tool calls, appends incrementally, and finds Japanese sub
       message: { content: [{ type: "text", text: "subagent report" }] },
     }),
   );
-  writeFileSync(sub.replace(".jsonl", ".meta.json"), JSON.stringify({ agentType: "Explore", description: "find it" }));
+  await Bun.write(
+    sub.replace(".jsonl", ".meta.json"),
+    JSON.stringify({ agentType: "Explore", description: "find it" }),
+  );
 
   const db = openDb(":memory:");
   expect(await sync(db, dir)).toEqual({ files: 2, messages: 4 });
@@ -88,7 +90,7 @@ test("imports text and tool calls, appends incrementally, and finds Japanese sub
   expect(search(db, ["half written"], { limit: 10 })).toHaveLength(1);
   expect(getSession(db, "s1")[0]?.session.last_ts).toBe("2026-10-01T00:05:00Z");
 
-  writeFileSync(
+  await Bun.write(
     main,
     line({ ...base, type: "user", timestamp: "2026-10-02T00:00:00Z", message: { content: "rewritten" } }),
   );
@@ -99,10 +101,9 @@ test("imports text and tool calls, appends incrementally, and finds Japanese sub
 
 test("records keep activity metadata without text or tool output", async () => {
   dir = mkdtempSync(join(tmpdir(), "csa-"));
-  mkdirSync(join(dir, "-work-repo"));
   const main = join(dir, "-work-repo", "s1.jsonl");
   const usage = { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 11 };
-  writeFileSync(
+  await Bun.write(
     main,
     line({
       ...base,
@@ -165,9 +166,8 @@ test("strip cuts a created file down to its newlines", () => {
 
 test("--project matches whole path segments of any cwd a session was in", async () => {
   dir = mkdtempSync(join(tmpdir(), "csa-"));
-  mkdirSync(join(dir, "-ws"));
   const session = (id: string, cwds: string[]) =>
-    writeFileSync(
+    Bun.write(
       join(dir, "-ws", `${id}.jsonl`),
       cwds
         .map((cwd, i) =>
@@ -181,10 +181,10 @@ test("--project matches whole path segments of any cwd a session was in", async 
         )
         .join(""),
     );
-  session("moved", ["/ws", "/ws/task-1/acme/widgets/api"]);
-  session("direct", ["/src/acme/widgets"]);
-  session("similar", ["/src/acme/widgets-old"]);
-  session("elsewhere", ["/ws"]);
+  await session("moved", ["/ws", "/ws/task-1/acme/widgets/api"]);
+  await session("direct", ["/src/acme/widgets"]);
+  await session("similar", ["/src/acme/widgets-old"]);
+  await session("elsewhere", ["/ws"]);
   const db = openDb(":memory:");
   await sync(db, dir);
 
@@ -252,4 +252,29 @@ test("openDb rebuilds an index that stores positions without them, keeping its r
   expect(sql).toContain("detail=none");
   expect(search(db, ["検索を"], { limit: 10 })).toHaveLength(1);
   db.close();
+});
+
+test("syncs running at the same time import each line once", async () => {
+  dir = mkdtempSync(join(tmpdir(), "csa-"));
+  const project = join(dir, "-work-repo");
+  const path = join(project, "s1.jsonl");
+  const prompt = (content: string) =>
+    line({ ...base, type: "user", timestamp: "2026-10-01T00:00:00Z", message: { content } });
+  const a = openDb(join(dir, "archive.sqlite"));
+  const b = openDb(join(dir, "archive.sqlite"));
+  const syncBoth = async () => {
+    await Promise.all([sync(a, dir), sync(b, dir)]);
+    return getSession(a, "s1").flatMap((s) => s.messages.map((m) => m.text));
+  };
+
+  await Bun.write(path, prompt("first prompt"));
+  expect(await syncBoth()).toEqual(["first prompt"]);
+  appendFileSync(path, prompt("second"));
+  expect(await syncBoth()).toEqual(["first prompt", "second"]);
+  await Bun.write(path, prompt("rewritten"));
+  expect(await syncBoth()).toEqual(["rewritten"]);
+  a.run("UPDATE sessions SET import_version = 0");
+  expect(await syncBoth()).toEqual(["rewritten"]);
+  a.close();
+  b.close();
 });

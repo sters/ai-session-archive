@@ -104,12 +104,12 @@ const filter = (defaultLimit: number) => ({
 // The web server keeps the parsed sessions between requests.
 const calendar = new Calendar(db, Number(values.gap ?? 30) * 60_000);
 const model = values.model ?? "haiku";
-const lockPath = `${dbPath}.summarize.lock`;
+const lockPath = `${dbPath}.summarize-lock.sqlite`;
 // Resolves to the number of summaries written, or undefined when another process is summarizing.
 const summarizeNow = async () => {
   const held = lock(lockPath);
-  if ("heldBy" in held) {
-    console.log(`summarize is already running (pid ${held.heldBy}, ${lockPath}); skipped`);
+  if (!held) {
+    console.log(`summarize is already running (${lockPath} is locked); skipped`);
     return;
   }
   try {
@@ -120,7 +120,7 @@ const summarizeNow = async () => {
       log: (l) => console.log(`summarized ${l}`),
     });
   } finally {
-    held.release();
+    held.close();
   }
 };
 

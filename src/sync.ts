@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
 import { Glob } from "bun";
-import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 // A stored tool input of this length was cut.
@@ -224,22 +223,13 @@ export async function sync(db: Database, projectsDir: string): Promise<{ files: 
 
   for (const rel of files) {
     const path = join(projectsDir, rel);
-    const size = statSync(path).size;
-    let state = getState.get(path);
+    const size = Bun.file(path).size;
+    const state = getState.get(path);
     const current = state?.import_version === IMPORT_VERSION;
     if (state && current && state.imported_bytes === size) continue;
     // Transcripts are append-only; a file that shrank was rewritten, so start it over.
-    if (state && (!current || state.imported_bytes > size)) {
-      db.transaction(() => {
-        deleteMessages.run(state!.rowid);
-        deleteRecords.run(state!.rowid);
-        deleteSession.run(state!.rowid);
-      })();
-      upgraded ||= !current;
-      state = null;
-    }
-
-    const start = state?.imported_bytes ?? 0;
+    const appending = state && current && state.imported_bytes < size;
+    const start = appending ? state.imported_bytes : 0;
     const bytes = await Bun.file(path).slice(start, size).bytes();
     // Stop at the last newline so a line still being written is read on the next sync.
     const end = bytes.lastIndexOf(10) + 1;
@@ -276,12 +266,25 @@ export async function sync(db: Database, projectsDir: string): Promise<{ files: 
       if (record) records.push([ts, JSON.stringify(record)]);
     }
 
-    db.transaction(() => {
-      const s = state ?? insertSession.get(...newSessionValues(path, rel))!;
-      for (const r of rows) insertMessage.run(s.rowid, r.ts, r.role, r.tool, r.text);
-      for (const [ts, data] of records) insertRecord.run(s.rowid, ts, data);
-      updateSession.run(s.rowid, cwd, branch, title, firstTs, lastTs, end, IMPORT_VERSION);
-    })();
+    const newSession = appending ? null : await newSessionValues(path, rel);
+    // The write lock is taken before reading the state again: another sync may have imported these lines meanwhile.
+    const imported = db
+      .transaction(() => {
+        if (!Bun.deepEquals(getState.get(path), state)) return false;
+        if (state && !appending) {
+          deleteMessages.run(state.rowid);
+          deleteRecords.run(state.rowid);
+          deleteSession.run(state.rowid);
+        }
+        const s = newSession ? insertSession.get(...newSession)! : state!;
+        for (const r of rows) insertMessage.run(s.rowid, r.ts, r.role, r.tool, r.text);
+        for (const [ts, data] of records) insertRecord.run(s.rowid, ts, data);
+        updateSession.run(s.rowid, cwd, branch, title, firstTs, lastTs, end, IMPORT_VERSION);
+        return true;
+      })
+      .immediate();
+    if (!imported) continue;
+    if (state && !current) upgraded = true;
     changedFiles++;
     newMessages += rows.length;
   }
@@ -294,17 +297,17 @@ export async function sync(db: Database, projectsDir: string): Promise<{ files: 
   return { files: changedFiles, messages: newMessages };
 }
 
-function newSessionValues(
+async function newSessionValues(
   path: string,
   rel: string,
-): [string, string | null, string, string, string | null, string | null] {
+): Promise<[string, string | null, string, string, string | null, string | null]> {
   const id = basename(path, ".jsonl");
   const projectDir = rel.split("/")[0]!;
   if (basename(dirname(path)) !== "subagents") return [id, null, path, projectDir, null, null];
   const parentId = basename(dirname(dirname(path)));
   let meta: AgentMeta | null = null;
   try {
-    meta = JSON.parse(readFileSync(path.replace(/\.jsonl$/, ".meta.json"), "utf8")) as AgentMeta | null;
+    meta = (await Bun.file(path.replace(/\.jsonl$/, ".meta.json")).json()) as AgentMeta | null;
   } catch {
     // A subagent without a readable meta file is still imported, just without its type and description.
   }

@@ -212,7 +212,7 @@ test("subagents add tokens and tools to their parent's block, not messages", () 
   expect(s.blocks[0]).toMatchObject({ messages: 1, tools: { Grep: 1 }, tokens: { opus: { output: 4 } } });
 });
 
-test("sessions archived before records were kept are laid out from their messages", () => {
+test("sessions archived before records were kept are laid out from their messages", async () => {
   const db = openDb(":memory:");
   db.run(
     `INSERT INTO sessions (id, file_path, project_dir, cwd, title, imported_bytes, import_version)
@@ -227,12 +227,12 @@ test("sessions archived before records were kept are laid out from their message
   expect(sessions).toMatchObject([{ id: "old", cwd: "/work/repo", title: "Old work" }]);
   expect(sessions[0]?.blocks[0]).toMatchObject({ prompts: 1, messages: 2, tools: { Bash: 1 }, activeEstimated: true });
 
-  const events = eventsBetween(sessions, t("2026-09-01T00:00:00Z"), t("2026-09-02T00:00:00Z"));
+  const events = await eventsBetween(sessions, t("2026-09-01T00:00:00Z"), t("2026-09-02T00:00:00Z"));
   expect(events.map((e) => e.id)).toEqual(["old#0"]);
-  expect(eventsBetween(sessions, t("2026-09-02T00:00:00Z"), t("2026-09-03T00:00:00Z"))).toEqual([]);
+  expect(await eventsBetween(sessions, t("2026-09-02T00:00:00Z"), t("2026-09-03T00:00:00Z"))).toEqual([]);
 });
 
-test("a session whose transcript was deleted is marked so", () => {
+test("a session whose transcript was deleted is marked so", async () => {
   const db = openDb(":memory:");
   db.run(
     `INSERT INTO sessions (id, file_path, project_dir, cwd, imported_bytes, import_version) VALUES
@@ -244,7 +244,7 @@ test("a session whose transcript was deleted is marked so", () => {
        (1, '2026-09-01T10:00:00Z', 'user', NULL, 'do it'),
        (2, '2026-09-01T11:00:00Z', 'user', NULL, 'do it')`,
   );
-  const events = eventsBetween(
+  const events = await eventsBetween(
     new Calendar(db, 30 * 60_000).sessions(),
     t("2026-09-01T00:00:00Z"),
     t("2026-09-02T00:00:00Z"),

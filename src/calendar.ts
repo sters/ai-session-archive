@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
 import { IMPORT_VERSION } from "./sync";
 
 // Splits sessions into blocks of activity for the calendar page, from the `records` table.
@@ -704,7 +703,7 @@ export type SessionInfo = Omit<CalendarSession, "blocks" | "title"> & {
   transcriptGone?: boolean;
 };
 
-function sessionInfo(s: CalendarSession): SessionInfo {
+async function sessionInfo(s: CalendarSession): Promise<SessionInfo> {
   const { blocks, title: _, ...rest } = s;
   return {
     ...rest,
@@ -714,18 +713,18 @@ function sessionInfo(s: CalendarSession): SessionInfo {
     linesAdded: blocks.reduce((t, b) => t + b.linesAdded, 0),
     linesRemoved: blocks.reduce((t, b) => t + b.linesRemoved, 0),
     prs: blocks.flatMap((b) => b.prs),
-    transcriptGone: s.filePath ? !existsSync(s.filePath) || undefined : undefined,
+    transcriptGone: s.filePath ? !(await Bun.file(s.filePath).exists()) || undefined : undefined,
   };
 }
 
-export function eventsBetween(sessions: CalendarSession[], start: number, end: number): CalendarEvent[] {
+export async function eventsBetween(sessions: CalendarSession[], start: number, end: number): Promise<CalendarEvent[]> {
   const events: CalendarEvent[] = [];
   for (const s of sessions) {
     let info: SessionInfo | null = null;
-    s.blocks.forEach((b, i) => {
+    for (const [i, b] of s.blocks.entries()) {
       const shownEnd = Math.max(b.end, b.start + MIN_EVENT_MS);
-      if (shownEnd <= start || b.start >= end) return;
-      info ??= sessionInfo(s);
+      if (shownEnd <= start || b.start >= end) continue;
+      info ??= await sessionInfo(s);
       events.push({
         id: `${s.id}#${i}`,
         title: s.title,
@@ -733,7 +732,7 @@ export function eventsBetween(sessions: CalendarSession[], start: number, end: n
         end: shownEnd,
         extendedProps: { session: info, block: b },
       });
-    });
+    }
   }
   return events.sort((a, b) => a.start - b.start);
 }
