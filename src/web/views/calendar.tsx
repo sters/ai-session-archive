@@ -284,7 +284,7 @@ export function detailOf(ev: FcEvent, openLink = true): Child {
   const { session: s, block: b } = ev.extendedProps;
   const row = (k: string, v: Child) => [<dt>{k}</dt>, <dd>{v}</dd>];
   // A session whose transcript is gone cannot be resumed; a new one reads it back from the archive.
-  const show = `mise exec github:sters/ai-session-archive -- ai-session-archive show ${s.id}`;
+  const show = `ai-session-archive show ${s.id}`;
   const claude = s.transcriptGone
     ? `claude ${shellQuote(
         `Continue session ${s.id}, whose transcript was deleted. Read it from the archive first: \`${show} --role user,assistant\` gives the exchange, and \`${show} --lines <from>-<to>\` the tool calls of the part you need. Then pick up where it left off.`,

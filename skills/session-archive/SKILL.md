@@ -5,19 +5,16 @@ description: Search past Claude Code sessions — what the user asked, what was 
 
 # session-archive
 
-Past sessions are indexed in a local SQLite database by `ai-session-archive`. Run it through
-[mise](https://mise.jdx.dev), which installs it on first use:
+Past sessions are indexed in a local SQLite database by the `ai-session-archive` command. Run it as
+`ai-session-archive <command>`.
 
-```bash
-mise exec github:sters/ai-session-archive -- ai-session-archive <command>
-```
+When the command is not found, or mise reports that no version is set for it, offer to install it
+with `mise use -g github:sters/ai-session-archive`, which adds it to the user's global mise config;
+run that only once they agree. Without mise, or until it is installed, use
+`bunx github:sters/ai-session-archive <command>`, which needs Bun.
 
-mise keeps using the version it installed. When a command or option described here is missing, or
-the user asks for an update, run `mise install github:sters/ai-session-archive@latest`, or
-`mise upgrade github:sters/ai-session-archive` when it is in the user's mise config.
-
-Without mise, use `bunx github:sters/ai-session-archive <command>`, which needs Bun. The commands
-below are given without this prefix.
+The installed version stays until it is updated. When a command or option described here is missing,
+or the user asks for an update, run `mise upgrade github:sters/ai-session-archive`.
 
 ## Scope: the current project first
 
@@ -103,7 +100,7 @@ every project), under `hooks.SessionEnd`:
         "hooks": [
           {
             "type": "command",
-            "command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync --summarize >/dev/null 2>&1 &"
+            "command": "ai-session-archive sync --summarize >/dev/null 2>&1 &"
           }
         ]
       }
@@ -112,7 +109,8 @@ every project), under `hooks.SessionEnd`:
 }
 ```
 
-- Without mise, use the `bunx` form in the command.
+- The hook discards its output, so a missing command goes unnoticed: check that
+  `ai-session-archive --help` runs first. Without mise, use the `bunx` form in the command.
 - Merge it into the existing file: keep the other hooks, and replace an existing
   `ai-session-archive sync` entry instead of adding a second one.
 - The trailing `&` is required. Summaries are written by `claude -p` and take longer than a
