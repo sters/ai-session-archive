@@ -17,7 +17,23 @@ else is needed. [mise](https://mise.jdx.dev) installs it:
 
 ```bash
 mise use -g github:sters/ai-session-archive
-mise upgrade github:sters/ai-session-archive   # later, to move to the latest release
+```
+
+### Updating
+
+mise keeps using the version it installed until you update it:
+
+```bash
+mise upgrade github:sters/ai-session-archive          # installed with `mise use -g`
+mise install github:sters/ai-session-archive@latest   # used only through `mise exec`, as by the skill
+```
+
+Stop a running `web` and start it again after. The next `sync` upgrades a database written by an older version. The
+skill is updated separately, and takes effect after Claude Code restarts:
+
+```bash
+claude plugin marketplace update ai-session-archive
+claude plugin update ai-session-archive@ai-session-archive
 ```
 
 ## Usage
