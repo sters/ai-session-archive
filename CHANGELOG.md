@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.1.16](https://github.com/sters/ai-session-archive/compare/v0.1.15...v0.1.16) - 2026-12-24
+
+- Check how summary runs end, confine them, and keep more identifiers by @sters in https://github.com/sters/ai-session-archive/pull/29
+- Update Bun to 1.5.0 and make mise the main way to run the CLI by @sters in https://github.com/sters/ai-session-archive/pull/32
+- Call the installed ai-session-archive from the skill and hooks by @sters in https://github.com/sters/ai-session-archive/pull/33
+
 ## [v0.1.15](https://github.com/sters/ai-session-archive/compare/v0.1.14...v0.1.15) - 2026-12-21
 
 ## [v0.1.14](https://github.com/sters/ai-session-archive/compare/v0.1.13...v0.1.14) - 2026-12-12
