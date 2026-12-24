@@ -27,6 +27,8 @@ mise keeps using the version it installed until you update it:
 mise upgrade github:sters/ai-session-archive
 ```
 
+If you run it through `mise exec` instead, use `mise install github:sters/ai-session-archive@latest`.
+
 Stop a running `web` and start it again after. The next `sync` upgrades a database written by an older version. The
 skill is updated separately, and takes effect after Claude Code restarts:
 
@@ -206,7 +208,8 @@ longer than a hook is given:
 ## Letting Claude use it
 
 This repository is a Claude Code plugin marketplace. Installing the plugin gives Claude the `session-archive` skill,
-which runs the installed `ai-session-archive`, or `bunx` where mise is missing:
+which runs the installed `ai-session-archive`. Where it is missing, Claude offers a way to install or run it and waits for
+your answer:
 
 ```text
 /plugin marketplace add sters/ai-session-archive
