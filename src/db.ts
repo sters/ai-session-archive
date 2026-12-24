@@ -81,9 +81,7 @@ export function openDb(path: string): Database {
   const fts = `CREATE VIRTUAL TABLE messages_fts USING fts5(
     text, content='messages', content_rowid='id', tokenize='trigram', detail=none
   )`;
-  const existing = db
-    .query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'messages_fts'")
-    .get();
+  const existing = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'messages_fts'").get();
   if (!existing) db.run(fts);
   else if (!existing.sql.includes("detail=none")) {
     db.transaction(() => {

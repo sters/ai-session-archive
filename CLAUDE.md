@@ -15,8 +15,8 @@ marketplace whose `session-archive` skill runs the CLI through `bunx github:ster
 mise install                         # Bun version from .tool-versions
 bun install
 bun check                            # type check
-bun lint                             # canary builds only
-bun fmt                              # canary builds only
+bun lint
+bun fmt
 bun test
 bin/ai-session-archive.ts --help
 ```
