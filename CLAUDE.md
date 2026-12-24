@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Full-text search over Claude Code session transcripts, and a calendar of the time spent in them. `sync` reads
 `~/.claude/projects/**/*.jsonl` (never writes to them) into a SQLite FTS5 index plus per-line metadata; `search`,
 `sessions` and `show` query it, and `web` serves search, session and calendar pages. The repository is also a Claude Code plugin
-marketplace whose `session-archive` skill runs the CLI through `bunx github:sters/ai-session-archive`.
+marketplace whose `session-archive` skill runs the CLI through
+`mise exec github:sters/ai-session-archive`, with `bunx` as the fallback where mise is missing.
 
 ## Commands
 
@@ -79,6 +80,6 @@ bin/ai-session-archive.ts --help
   `sed -i '' -E 's#"https://registry\.[^"]*/-/[^"]*\.tgz"#""#' bun.lock`.
 - Runtime dependencies stay at zero; use Bun built-ins (`bun:sqlite`, `Bun.file`, `Bun.Glob`) and `node:` modules.
 - `summarize` runs the `claude` CLI rather than the Claude Agent SDK. The SDK runs that same binary underneath but
-  ships its own copy, a platform package of several hundred MB, which `bunx` would fetch for every command, `search`
-  included. A summary needs only one text reply, which `claude -p` gives on stdout. What the SDK would add is working
+  ships its own copy, a platform package of several hundred MB, which every install would carry, for `search`
+  too. A summary needs only one text reply, which `claude -p` gives on stdout. What the SDK would add is working
   without `claude` on `PATH`; revisit it if that becomes a need.

@@ -8,44 +8,42 @@ with their input. Tool results and thinking are left out, which keeps search hit
 each line's metadata (timestamps, models, token usage, cost, turn durations, edited files, PR links), which the
 calendar is drawn from.
 
-Needs only [Bun](https://bun.sh). The index uses SQLite FTS5 with the trigram tokenizer, so Japanese matches by
-substring without word segmentation.
+The index uses SQLite FTS5 with the trigram tokenizer, so Japanese matches by substring without word segmentation.
+
+## Install
+
+Each release carries a single executable per platform (Linux and macOS on x64 and arm64, Windows on x64), so nothing
+else is needed. [mise](https://mise.jdx.dev) installs it:
+
+```bash
+mise use -g github:sters/ai-session-archive
+mise upgrade github:sters/ai-session-archive   # later, to move to the latest release
+```
 
 ## Usage
 
 ```bash
-bunx github:sters/ai-session-archive sync        # import new lines (incremental)
-bunx github:sters/ai-session-archive search 注文履歴 OrderItems --since 2026-10-01
-bunx github:sters/ai-session-archive sessions --project my-app
-bunx github:sters/ai-session-archive show <session-id>
-bunx github:sters/ai-session-archive summarize   # write day, week and month summaries with `claude -p`
-bunx github:sters/ai-session-archive summaries --period week --since 2026-10-01
-bunx github:sters/ai-session-archive web         # search and read sessions at http://localhost:7357
+ai-session-archive sync        # import new lines (incremental)
+ai-session-archive search 注文履歴 OrderItems --since 2026-10-01
+ai-session-archive sessions --project my-app
+ai-session-archive show <session-id>
+ai-session-archive summarize   # write day, week and month summaries with `claude -p`
+ai-session-archive summaries --period week --since 2026-10-01
+ai-session-archive web         # search and read sessions at http://localhost:7357
 ```
 
-`bunx` keeps the commit it first installed and does not pick up a newer one. To update, remove its install and run
-any command again (stop a running `web` first and start it again after):
+`mise exec github:sters/ai-session-archive -- ai-session-archive <command>` runs it without adding it to a config,
+and also where `mise activate` has not put it on `PATH`, such as in a hook. The skill and the hooks below use this form.
+
+### Without mise
+
+With [Bun](https://bun.sh) installed, `bunx github:sters/ai-session-archive <command>` runs the same commands from the
+repository. `bunx` keeps the commit it first installed and does not pick up a newer one. To update, remove its install
+and run any command again (stop a running `web` first and start it again after):
 
 ```bash
 rm -rf "$(bun pm cache)"/.bunx-"$(id -u)"/ai-session-archive@github@*
 ```
-
-### With mise
-
-Each release also carries a single executable per platform (Linux and macOS on x64 and arm64, Windows on x64), built
-with `bun build --compile`, so Bun does not need to be installed. [mise](https://mise.jdx.dev) installs it from the
-GitHub release:
-
-```bash
-mise use -g github:sters/ai-session-archive
-ai-session-archive sync
-ai-session-archive web
-mise upgrade github:sters/ai-session-archive   # move to the latest release
-```
-
-To run it without adding it to a config, use `mise exec github:sters/ai-session-archive -- ai-session-archive sync`.
-A hook runs outside your interactive shell, where `mise activate` may not have put the tool on `PATH`; call it through
-`mise exec` there, or through the shim at `~/.local/share/mise/shims/ai-session-archive`.
 
 `web` only reads the database. Run `sync` (or the `SessionEnd` hook below) to bring new sessions in; the pages
 pick them up without a restart.
@@ -99,7 +97,7 @@ Run `sync` when a session ends, from `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "bunx github:sters/ai-session-archive sync >/dev/null 2>&1"
+            "command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync >/dev/null 2>&1"
           }
         ]
       }
@@ -156,7 +154,7 @@ only once a day has ended. In the `SessionEnd` hook below, run it in the backgro
 longer than a hook is given:
 
 ```json
-"command": "bunx github:sters/ai-session-archive sync --summarize >/dev/null 2>&1 &"
+"command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync --summarize >/dev/null 2>&1 &"
 ```
 
 ## Calendar
@@ -192,7 +190,7 @@ longer than a hook is given:
 ## Letting Claude use it
 
 This repository is a Claude Code plugin marketplace. Installing the plugin gives Claude the `session-archive` skill,
-which runs the CLI through `bunx`:
+which runs the CLI through `mise exec`, or through `bunx` where mise is missing:
 
 ```text
 /plugin marketplace add sters/ai-session-archive

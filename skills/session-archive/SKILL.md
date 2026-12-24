@@ -5,8 +5,15 @@ description: Search past Claude Code sessions — what the user asked, what was 
 
 # session-archive
 
-Past sessions are indexed in a local SQLite database by `ai-session-archive`. Run it as
-`bunx github:sters/ai-session-archive <command>`.
+Past sessions are indexed in a local SQLite database by `ai-session-archive`. Run it through
+[mise](https://mise.jdx.dev), which installs it on first use:
+
+```bash
+mise exec github:sters/ai-session-archive -- ai-session-archive <command>
+```
+
+Without mise, use `bunx github:sters/ai-session-archive <command>`, which needs Bun. The commands
+below are given without this prefix.
 
 ## Scope: the current project first
 
@@ -92,7 +99,7 @@ every project), under `hooks.SessionEnd`:
         "hooks": [
           {
             "type": "command",
-            "command": "bunx github:sters/ai-session-archive sync --summarize >/dev/null 2>&1 &"
+            "command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync --summarize >/dev/null 2>&1 &"
           }
         ]
       }
@@ -101,6 +108,7 @@ every project), under `hooks.SessionEnd`:
 }
 ```
 
+- Without mise, use the `bunx` form in the command.
 - Merge it into the existing file: keep the other hooks, and replace an existing
   `ai-session-archive sync` entry instead of adding a second one.
 - The trailing `&` is required. Summaries are written by `claude -p` and take longer than a
