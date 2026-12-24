@@ -209,6 +209,6 @@ mise install       # Bun version from .tool-versions
 bun install
 bun check          # type check
 bun lint           # type-aware, configured in bunfig.toml (canary builds only)
-bun fmt            # canary builds only
+bun fmt
 bun test
 ```
