@@ -24,9 +24,10 @@ mise use -g github:sters/ai-session-archive
 mise keeps using the version it installed until you update it:
 
 ```bash
-mise upgrade github:sters/ai-session-archive          # installed with `mise use -g`
-mise install github:sters/ai-session-archive@latest   # used only through `mise exec`, as by the skill
+mise upgrade github:sters/ai-session-archive
 ```
+
+If you run it through `mise exec` instead, use `mise install github:sters/ai-session-archive@latest`.
 
 Stop a running `web` and start it again after. The next `sync` upgrades a database written by an older version. The
 skill is updated separately, and takes effect after Claude Code restarts:
@@ -48,8 +49,9 @@ ai-session-archive summaries --period week --since 2026-10-01
 ai-session-archive web         # search and read sessions at http://localhost:7357
 ```
 
-`mise exec github:sters/ai-session-archive -- ai-session-archive <command>` runs it without adding it to a config,
-and also where `mise activate` has not put it on `PATH`, such as in a hook. The skill and the hooks below use this form.
+The skill and the hooks below call `ai-session-archive` too, so it has to be on the `PATH` Claude Code runs with. Where
+it is not, such as when Claude Code is not started from a shell with `mise activate`, put
+`~/.local/share/mise/shims` on that `PATH`, or write `~/.local/share/mise/shims/ai-session-archive` in the hook.
 
 ### Without mise
 
@@ -113,7 +115,7 @@ Run `sync` when a session ends, from `~/.claude/settings.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync >/dev/null 2>&1"
+            "command": "ai-session-archive sync >/dev/null 2>&1"
           }
         ]
       }
@@ -170,7 +172,7 @@ only once a day has ended. In the `SessionEnd` hook below, run it in the backgro
 longer than a hook is given:
 
 ```json
-"command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync --summarize >/dev/null 2>&1 &"
+"command": "ai-session-archive sync --summarize >/dev/null 2>&1 &"
 ```
 
 ## Calendar
@@ -206,7 +208,8 @@ longer than a hook is given:
 ## Letting Claude use it
 
 This repository is a Claude Code plugin marketplace. Installing the plugin gives Claude the `session-archive` skill,
-which runs the CLI through `mise exec`, or through `bunx` where mise is missing:
+which runs the installed `ai-session-archive`. Where it is missing, Claude offers a way to install or run it and waits for
+your answer:
 
 ```text
 /plugin marketplace add sters/ai-session-archive

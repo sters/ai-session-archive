@@ -7,8 +7,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Full-text search over Claude Code session transcripts, and a calendar of the time spent in them. `sync` reads
 `~/.claude/projects/**/*.jsonl` (never writes to them) into a SQLite FTS5 index plus per-line metadata; `search`,
 `sessions` and `show` query it, and `web` serves search, session and calendar pages. The repository is also a Claude Code plugin
-marketplace whose `session-archive` skill runs the CLI through
-`mise exec github:sters/ai-session-archive`, with `bunx` as the fallback where mise is missing.
+marketplace whose `session-archive` skill runs the `ai-session-archive`
+installed by `mise use -g github:sters/ai-session-archive`, and offers
+`mise exec`, `bunx` or a release download where it is missing.
 
 ## Commands
 

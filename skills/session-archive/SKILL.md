@@ -5,19 +5,26 @@ description: Search past Claude Code sessions — what the user asked, what was 
 
 # session-archive
 
-Past sessions are indexed in a local SQLite database by `ai-session-archive`. Run it through
-[mise](https://mise.jdx.dev), which installs it on first use:
+Past sessions are indexed in a local SQLite database by the `ai-session-archive` command. Run it as
+`ai-session-archive <command>`.
 
-```bash
-mise exec github:sters/ai-session-archive -- ai-session-archive <command>
-```
+When the command is not found, or mise reports that no version is set for it, take the first of
+these that fits, and install or run nothing until the user agrees to it:
 
-mise keeps using the version it installed. When a command or option described here is missing, or
-the user asks for an update, run `mise install github:sters/ai-session-archive@latest`, or
-`mise upgrade github:sters/ai-session-archive` when it is in the user's mise config.
+1. **mise is installed**: offer `mise use -g github:sters/ai-session-archive`, which adds the
+   command to the user's global mise config. If they do not want that, use
+   `mise exec github:sters/ai-session-archive -- ai-session-archive <command>`, which leaves the
+   config alone.
+2. **No mise, but Bun is installed**: offer `bunx github:sters/ai-session-archive <command>`.
+3. **Neither**: recommend installing [mise](https://mise.jdx.dev), then step 1. The executables can
+   also be downloaded by hand from https://github.com/sters/ai-session-archive/releases, but nothing
+   updates them.
 
-Without mise, use `bunx github:sters/ai-session-archive <command>`, which needs Bun. The commands
-below are given without this prefix.
+Once the user has chosen a form, use it for every command below, and in the hook.
+
+The installed version stays until it is updated. When a command or option described here is missing,
+or the user asks for an update, offer `mise upgrade github:sters/ai-session-archive`, or
+`mise install github:sters/ai-session-archive@latest` when they use `mise exec`.
 
 ## Scope: the current project first
 
@@ -103,7 +110,7 @@ every project), under `hooks.SessionEnd`:
         "hooks": [
           {
             "type": "command",
-            "command": "mise exec github:sters/ai-session-archive -- ai-session-archive sync --summarize >/dev/null 2>&1 &"
+            "command": "ai-session-archive sync --summarize >/dev/null 2>&1 &"
           }
         ]
       }
@@ -112,7 +119,8 @@ every project), under `hooks.SessionEnd`:
 }
 ```
 
-- Without mise, use the `bunx` form in the command.
+- The hook discards its output, so a missing command goes unnoticed: check that
+  `ai-session-archive --help` runs first, or write the form the user chose instead.
 - Merge it into the existing file: keep the other hooks, and replace an existing
   `ai-session-archive sync` entry instead of adding a second one.
 - The trailing `&` is required. Summaries are written by `claude -p` and take longer than a
