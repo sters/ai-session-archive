@@ -20,7 +20,7 @@ jobs:
       - run: bun check
       - run: bun test
 
-  # bun lint and bun fmt ship in canary builds only.
+  # bun lint ships in canary builds only.
   lint:
     permissions:
       contents: read
