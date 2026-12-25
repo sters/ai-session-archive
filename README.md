@@ -1,12 +1,16 @@
 # ai-session-archive
 
-Full-text search over your Claude Code session transcripts, and a calendar of the time you spent in them.
+Full-text search over your AI coding sessions, and a calendar of the time you spent in them.
 
-Claude Code already writes every session to `~/.claude/projects/<project>/<session>.jsonl`. This tool reads those
-files (never writes to them) and keeps a SQLite index of what was said: user messages, assistant text, and tool calls
-with their input. Tool results and thinking are left out, which keeps search hits readable. Next to the text it keeps
-each line's metadata (timestamps, models, token usage, cost, turn durations, edited files, PR links), which the
-calendar is drawn from.
+Claude Code is the only tool supported at the moment.
+
+![The search page: messages matching two terms, with the terms highlighted](docs/images/search.png)
+
+It reads the transcripts your coding tool already writes (never writes to them) and keeps a SQLite index of what was
+said: user messages, assistant text, and tool calls with their input. Tool results and thinking are left out, which
+keeps search hits readable. Next to the text it keeps each line's metadata (timestamps, models, token usage, cost, turn
+durations, edited files, PR links), which the calendar is drawn from. For Claude Code, the transcripts are
+`~/.claude/projects/<project>/<session>.jsonl`.
 
 The index uses SQLite FTS5 with the trigram tokenizer, so Japanese matches by substring without word segmentation.
 
@@ -103,6 +107,16 @@ other agents) is left out.
 `sync` reads each transcript from where it stopped last time, up to the last complete line, so it is cheap to run
 often and safe while a session is still writing. A transcript that got shorter is re-imported from the start.
 
+## Web pages
+
+`web` serves three pages at `http://localhost:7357`: search, [summaries](#summaries) and the [calendar](#calendar).
+The screenshots in this README show made-up sessions.
+
+Search lists the messages containing every term, as shown at the top. A result opens its session, with the messages on
+the left and its time, cost, edited files and resume command on the right:
+
+![A session page: messages with collapsed tool calls, and the session's details](docs/images/session.png)
+
 ## Keeping the index current
 
 Run `sync` when a session ends, from `~/.claude/settings.json`:
@@ -135,6 +149,8 @@ but only sessions synced before their transcript was deleted. Raise `cleanupPeri
 
 `summarize` keeps a summary of each local day, week (Monday to Sunday) and month in the database, so that Claude can
 recall past work through the skill without reading whole transcripts.
+
+![The summaries page: a week's summary grouped by project](docs/images/summaries.png)
 
 - A day is summarized from its sessions, under one heading per project, named `<owner>/<repo>` when the session's
   working directories show one: what was worked on and how it ended, decisions and their reasons, problems and their
@@ -179,9 +195,11 @@ longer than a hook is given:
 
 `http://localhost:7357/calendar` lays out the time spent working as a calendar.
 
+![The calendar page: a week of sessions, coloured by project, with totals in the sidebar](docs/images/calendar.png)
+
 - Each session is split into events (work blocks) wherever the gap between messages exceeds `--gap`. A session resumed
   the next day with `--resume` becomes one event per stretch of work.
-- "Active spans" in the sidebar shows only the turns in which Claude was actually running. Turns that follow each
+- "Active spans" in the sidebar shows only the turns in which the assistant was actually running. Turns that follow each
   other within 5 minutes are merged into one.
 - An event's title is the `ai-title`, otherwise the first prompt, otherwise `last-prompt`. Its colour is determined by
   the session's `cwd`.
@@ -200,7 +218,7 @@ longer than a hook is given:
 
 - Subagents add their tokens, tools, edited files and changed lines to the parent session's block, not messages or
   blocks.
-- The daily total and the sidebar's "Active" figure are the sum of time Claude was running. Sessions running in
+- The daily total and the sidebar's "Active" figure are the sum of time the assistant was running. Sessions running in
   parallel are each counted, so a day can exceed 24 hours. Spans crossing midnight are counted per day. Cost, prompts,
   changed lines and PRs are counted on the day the block starts.
 - The page refetches every 60 seconds. FullCalendar is loaded from jsDelivr.
