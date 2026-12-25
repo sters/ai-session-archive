@@ -367,6 +367,15 @@ export function detailOf(ev: FcEvent, openLink = true): Child {
   return [
     <h3>{ev.title || "(untitled)"}</h3>,
     <div class="when">{`${timeFmt.format(new Date(b.start))} – ${hmFmt.format(new Date(b.end))} (${dur(b.end - b.start)})`}</div>,
+    s.transcriptGone && (
+      <p class="muted">The transcript was deleted, so this starts a new session that reads the archived one.</p>
+    ),
+    <div class="cmd">
+      <code>{cmd}</code>
+      <button type="button" onClick={copy}>
+        Copy
+      </button>
+    </div>,
     // A session that was not split into several blocks is the block itself, so its totals would only
     // repeat the block's figures.
     s.blocks > 1
@@ -387,15 +396,6 @@ export function detailOf(ev: FcEvent, openLink = true): Child {
           </dl>,
         ],
     usageTable(s.usage),
-    s.transcriptGone && (
-      <p class="muted">The transcript was deleted, so this starts a new session that reads the archived one.</p>
-    ),
-    <div class="cmd">
-      <code>{cmd}</code>
-      <button type="button" onClick={copy}>
-        Copy
-      </button>
-    </div>,
     openLink && (
       <a class="open-archive" href={`/?${new URLSearchParams({ s: s.id })}`}>
         Open session messages
