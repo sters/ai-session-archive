@@ -24,7 +24,29 @@ function inProject(alias: string, project: string): [string, string[]] {
   ];
 }
 
+// A term is one or more alternatives separated by `|`, any of which may match: `login|ログイン`. A term of
+// nothing but `|` stands for itself.
+export function alternatives(term: string): string[] {
+  const words = term.split(/\s*\|\s*/).filter(Boolean);
+  return words.length ? words : [term];
+}
+
+// A condition on `column` that holds when any of the term's alternatives matches, and its parameters.
+export function matchesTerm(column: string, term: string): [string, string[]] {
+  const words = alternatives(term);
+  return [`(${words.map(() => `${column} LIKE ?`).join(" OR ")})`, words.map((w) => `%${w}%`)];
+}
+
+// The terms of a query typed on one line. Spaces around `|` do not split a term.
+export const parseTerms = (q: string) =>
+  q
+    .replace(/\s*\|\s*/g, "|")
+    .split(/\s+/)
+    .filter(Boolean);
+
+// `message` is the message's row id.
 export type Hit = {
+  message: number;
   ts: string | null;
   id: string;
   cwd: string | null;
@@ -36,8 +58,14 @@ export type Hit = {
 // `%` and `_` in a term act as LIKE wildcards. The trigram index serves LIKE only
 // without an ESCAPE clause, so they are left unescaped.
 export function search(db: Database, terms: string[], f: Filter): Hit[] {
-  const where = terms.map(() => "messages_fts.text LIKE ?");
-  const params: (string | number)[] = terms.map((t) => `%${t}%`);
+  // One lookup per alternative: an OR of LIKEs in this join scans the whole table instead of using the index.
+  const words = terms.map(alternatives);
+  const where = words.map((w) =>
+    w.length === 1
+      ? "messages_fts.text LIKE ?"
+      : `messages_fts.rowid IN (${w.map(() => "SELECT rowid FROM messages_fts WHERE text LIKE ?").join(" UNION ")})`,
+  );
+  const params: (string | number)[] = words.flat().map((w) => `%${w}%`);
   if (!f.agents) where.push("s.parent_id IS NULL");
   if (f.roles) {
     where.push(
@@ -57,7 +85,7 @@ export function search(db: Database, terms: string[], f: Filter): Hit[] {
   params.push(f.limit);
   return db
     .query<Hit, (string | number)[]>(
-      `SELECT m.ts, s.id, s.cwd, m.role, m.tool, m.text
+      `SELECT m.id AS message, m.ts, s.id, s.cwd, m.role, m.tool, m.text
        FROM messages_fts
        JOIN messages m ON m.id = messages_fts.rowid
        JOIN sessions s ON s.rowid = m.session
@@ -68,11 +96,21 @@ export function search(db: Database, terms: string[], f: Filter): Hit[] {
     .all(...params);
 }
 
+// Where the first term found starts, or 0 when none is.
+export function matchIndex(text: string, terms: string[]): number {
+  const lower = text.toLowerCase();
+  return (
+    terms
+      .flatMap(alternatives)
+      .map((t) => lower.indexOf(t.toLowerCase()))
+      .find((i) => i >= 0) ?? 0
+  );
+}
+
 // Around the first term found, or the start of the text when `fromStart`, as for a prompt, whose start says
 // what was asked.
 export function snippet(text: string, terms: string[], fromStart = false): string {
-  const lower = text.toLowerCase();
-  const at = fromStart ? 0 : (terms.map((t) => lower.indexOf(t.toLowerCase())).find((i) => i >= 0) ?? 0);
+  const at = fromStart ? 0 : matchIndex(text, terms);
   const from = Math.max(0, at - SNIPPET_RADIUS);
   const to = Math.min(text.length, from + 2 * SNIPPET_RADIUS);
   return (from > 0 ? "…" : "") + text.slice(from, to).replace(/\s+/g, " ") + (to < text.length ? "…" : "");
@@ -136,7 +174,7 @@ export function getSession(db: Database, id: string) {
     .query<SessionRow & { rowid: number }, [string]>(`SELECT rowid, ${SESSION_COLUMNS} FROM sessions WHERE id = ?`)
     .all(id);
   const messages = db.query<Omit<Hit, "id" | "cwd">, [number]>(
-    "SELECT ts, role, tool, text FROM messages WHERE session = ? ORDER BY id",
+    "SELECT id AS message, ts, role, tool, text FROM messages WHERE session = ? ORDER BY id",
   );
   const subagents = db.query<SessionRow, [string]>(
     `SELECT ${SESSION_COLUMNS} FROM sessions WHERE parent_id = ? ORDER BY first_ts`,

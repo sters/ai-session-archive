@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CalendarSession } from "./calendar";
+import { alternatives, matchesTerm } from "./query";
 import { totals, type Totals } from "./totals";
 
 // The DOM types that src/web references replace Bun's ReadableStream type, which has this method.
@@ -430,8 +431,9 @@ export function listSummaries(db: Database, f: SummaryFilter): Summary[] {
     params.push(f.since);
   }
   for (const t of f.terms) {
-    where.push("s.text LIKE ?");
-    params.push(`%${t}%`);
+    const [sql, p] = matchesTerm("s.text", t);
+    where.push(sql);
+    params.push(...p);
   }
   params.push(f.limit);
   return db
@@ -502,8 +504,9 @@ export function searchSummaries(
   terms: string[],
   f: { project?: string; since?: string; limit: number },
 ): SummaryHit[] {
-  const where = terms.map(() => "k.text LIKE ?");
-  const params = terms.map((t) => `%${t}%`);
+  const matches = terms.map((t) => matchesTerm("k.text", t));
+  const where = matches.map(([sql]) => sql);
+  const params = matches.flatMap(([, p]) => p);
   if (f.since) {
     where.push(`${PERIOD_LAST_DAY} >= ?`);
     params.push(f.since);
@@ -514,15 +517,15 @@ export function searchSummaries(
        WHERE ${where.join(" AND ") || "1"} ORDER BY lastDay DESC, k.start DESC`,
     )
     .all(...params);
-  const lower = terms.map((t) => t.toLowerCase());
+  const lower = terms.map((t) => alternatives(t.toLowerCase()));
   const hits: SummaryHit[] = [];
   for (const r of rows) {
     const lines = r.text.split("\n");
     for (const [from, to] of sections(lines, f.project)) {
       const section = lines.slice(from, to).map((l) => l.toLowerCase());
-      if (!lower.every((t) => section.some((l) => l.includes(t)))) continue;
+      if (!lower.every((words) => section.some((l) => words.some((w) => l.includes(w))))) continue;
       const matching = section.flatMap((l, i) =>
-        lower.some((t) => l.includes(t)) ? [`${from + i + 1}: ${lines[from + i]}`] : [],
+        lower.flat().some((w) => l.includes(w)) ? [`${from + i + 1}: ${lines[from + i]}`] : [],
       );
       hits.push({
         period: r.period,
