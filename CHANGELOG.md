@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.20](https://github.com/sters/ai-session-archive/compare/v0.1.19...v0.1.20) - 2026-12-30
+
+- Fix slow searches and pages, and split up the web views by @sters in https://github.com/sters/ai-session-archive/pull/40
+
 ## [v0.1.19](https://github.com/sters/ai-session-archive/compare/v0.1.18...v0.1.19) - 2026-12-30
 
 - Search for alternatives with `|`, and name the lines of show a hit is on by @sters in https://github.com/sters/ai-session-archive/pull/38
