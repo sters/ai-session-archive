@@ -16,7 +16,8 @@ import {
   writeStats,
   type Period,
 } from "../src/summary";
-import { sync, TOOL_INPUT_LIMIT } from "../src/sync";
+import { headerLines, hitLines, messageLines, subagentLines, type HitLines } from "../src/show";
+import { sync } from "../src/sync";
 import { statsLine } from "../src/totals";
 import { serve } from "../src/web/server";
 
@@ -26,7 +27,8 @@ Commands:
   sync                     Import new lines from the Claude Code transcripts
   search <term...>         Messages of main sessions and summary sections containing every term,
                            newest first: up to --limit messages, 3 of them per session, and 10
-                           summary sections
+                           summary sections. 'login|ログイン' matches either. A hit names the lines
+                           of show <session-id> it is on
   sessions                 Main sessions, most recently active first, with their time span and prompts
   show <session-id>        Every message of a session, with its subagents listed
   show <period>/<start>    A stored summary, as named by search (day/2026-10-01); --project keeps
@@ -158,6 +160,9 @@ switch (command) {
       return n <= PER_SESSION;
     });
     const kept = perSession.slice(0, f.limit);
+    const lines = new Map<number, HitLines>();
+    for (const id of new Set(kept.map((h) => h.id)))
+      for (const [message, l] of hitLines(getSession(db, id), kept, args)) lines.set(message, l);
     shown.clear();
     const hits = [
       ...kept.map((h) => {
@@ -167,7 +172,9 @@ switch (command) {
         const more =
           n === PER_SESSION && found.get(h.id)! > n ? `\n  (+${found.get(h.id)! - n} more in this session)` : "";
         const where = f.project ? "" : `  ${h.cwd ?? "-"}`;
-        const out = `${local(h.ts)}  ${h.id}${where}\n  ${who}: ${snippet(h.text, args, h.role === "user")}${more}`;
+        const l = lines.get(h.message)!;
+        const at = `(lines ${l.from}-${l.to}, match at ${l.match})`;
+        const out = `${local(h.ts)}  ${h.id} ${at}${where}\n  ${who}: ${snippet(h.text, args, h.role === "user")}${more}`;
         return { at: h.ts ?? "", out };
       }),
       ...searchSummaries(db, args, { project: f.project, since: values.since, limit: Math.min(f.limit, 10) }).map(
@@ -224,22 +231,15 @@ switch (command) {
         console.error(`no session ${id ?? ""}`);
         process.exit(1);
       }
-      for (const { session: s, messages, subagents } of found) {
-        out.push(`# ${s.title ?? s.description ?? s.id}`);
-        out.push(`id: ${s.id}${s.parent_id ? `  parent: ${s.parent_id}  agent: ${s.agent_type}` : ""}`);
-        out.push(
-          `cwd: ${s.cwd ?? "-"}  branch at start: ${s.git_branch ?? "-"}  ${local(s.first_ts)} - ${local(s.last_ts)}`,
-        );
-        out.push(`transcript: ${s.file_path}`, "");
+      for (const s of found) {
+        out.push(...headerLines(s));
         // Under --role, --limit keeps the first messages shown, a prompt sent again unchanged is left out, and the
         // summary Claude Code writes when it compacts a conversation, which is stored as a user message, is
         // replaced by where to read it.
         let count = 0;
         let previous: string | undefined;
-        for (const m of messages) {
-          const who = m.role === "tool" ? `[tool:${m.tool}]` : `[${m.role}]`;
-          const text = m.role === "tool" && m.text.length >= TOOL_INPUT_LIMIT ? `${m.text}…` : m.text;
-          const lines: (string | undefined)[] = [`${local(m.ts)} ${who}`, ...text.split("\n"), ""];
+        for (const m of s.messages) {
+          const lines: (string | undefined)[] = messageLines(m);
           if (roles) {
             const repeated = m.role === "user" && m.text === previous;
             if (m.role === "user") previous = m.text;
@@ -257,7 +257,7 @@ switch (command) {
           }
           out.push(...lines);
         }
-        if (!roles) for (const a of subagents) out.push(`subagent ${a.id} (${a.agent_type}): ${a.description ?? ""}`);
+        if (!roles) out.push(...subagentLines(s));
       }
     }
     let printed = 0;

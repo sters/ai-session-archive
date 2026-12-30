@@ -1,5 +1,7 @@
 /// <reference lib="dom" />
 /** @jsx h */
+import { alternatives, parseTerms } from "../query";
+
 export type Child = Node | string | number | null | undefined | false | Child[];
 type Prop = string | number | boolean | null | undefined | ((ev: Event) => void);
 
@@ -26,12 +28,12 @@ export function h(tag: string, props: Record<string, Prop> | null, ...children: 
 }
 
 export function highlight(text: string, terms: string[]): Child {
-  const words = terms.map((t) => RegExp.escape(t));
+  const words = terms.flatMap(alternatives).map((t) => RegExp.escape(t));
   if (words.length === 0) return text;
   return text.split(new RegExp(`(${words.join("|")})`, "i")).map((part, i) => (i % 2 ? <mark>{part}</mark> : part));
 }
 
-export const termsOf = (params: URLSearchParams) => (params.get("q") ?? "").split(/\s+/).filter(Boolean);
+export const termsOf = (params: URLSearchParams) => parseTerms(params.get("q") ?? "");
 
 export async function getJSON<T>(url: string, signal: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });

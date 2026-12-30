@@ -47,6 +47,12 @@ project.
 2. Start from what the question gives you:
    - **A term** (an identifier, ticket key, error string, file or table name):
      `search <term...> --project <owner>/<repo>`.
+   - **A topic in the user's own words**: `search 'login|ログイン|サインイン|auth' --project
+<owner>/<repo>`. Matching is literal, by substring, so the words used at the time have to be
+     among those you give: list synonyms, the Japanese and the English, abbreviations and likely
+     identifiers, separated by `|`. Separate arguments must all match, so give one per concept
+     (`'login|ログイン' 'timeout|タイムアウト'`). With no useful hit, try other words or drop an
+     argument before you conclude there is nothing.
    - **"What did I do lately / where did this stand"**, with no term: `sessions --project
 <owner>/<repo>` first. It lists the project's sessions most recently active first, each
      with its time span, prompt count and title, which is usually enough to pick the sessions
@@ -56,6 +62,9 @@ project.
      (also `day` and `month`). Each entry starts with the period's figures (sessions,
      prompts, active hours, cost, PRs, changed lines), calculated over every project.
 3. Read only what you need, with `show`:
+   - `show <session-id> --lines <from>-<to>` around a hit. `search` names the lines the message
+     is on and the line of the match (`(lines 812-830, match at 815)`); start with some 20 lines
+     on either side of the match and widen if that does not explain it.
    - `show <period>/<start> --project <owner>/<repo>` prints that project's part of a
      summary (`show day/2026-10-01 --project acme/widgets`). A summary names the session ids
      that hold the details.
@@ -76,8 +85,8 @@ project.
 
 `search` returns one list, newest first:
 
-- Messages of main sessions holding every term, up to `--limit` (30) and at most 3 per
-  session, followed by how many more that session has. A prompt is shown from its start, other
+- Messages of main sessions holding every term (any one alternative of a term with `|`), up to
+  `--limit` (30) and at most 3 per session, followed by how many more that session has. A prompt is shown from its start, other
   messages around the term. `--agents` adds subagent sessions, and `--role` keeps only some
   roles, as in `show`.
 - Lines of day, week and month summaries holding every term, up to 10 sections. A summary
@@ -85,7 +94,7 @@ project.
   `--lines`) and is dated by the last day of its period, so the list reads from today's
   messages back through yesterday's summary to older weeks. With `--project`, only the
   sections under that project's heading.
-- Terms of one or two characters work but scan the whole table. Narrow with
+- Terms and alternatives of one or two characters work but scan the whole table. Narrow with
   `--since YYYY-MM-DD`.
 
 Summaries exist only for days, weeks and months that have ended and have been summarized;

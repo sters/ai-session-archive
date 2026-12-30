@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /** @jsx h */
 import type { CalendarEvent } from "../../calendar";
-import { local, type getSession, type Hit, type ListedSession } from "../../query";
+import { alternatives, local, type getSession, type Hit, type ListedSession } from "../../query";
 import { getJSON, h, highlight, termsOf, type Child, type View } from "../h";
 import { detailOf } from "./calendar";
 
@@ -15,7 +15,8 @@ try {
 
 export const search: View = async (params, signal) => {
   const terms = termsOf(params);
-  const hits = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()));
+  const words = terms.flatMap(alternatives);
+  const hits = (text: string) => words.some((t) => text.toLowerCase().includes(t.toLowerCase()));
   const sessionHref = (id: string) => `/?${new URLSearchParams({ s: id, q: terms.join(" ") })}`;
   const get = <T,>(path: string) => getJSON<T>(`${path}?${params}`, signal);
 
@@ -150,7 +151,7 @@ export const search: View = async (params, signal) => {
     : ["ai-session-archive", await (terms.length ? results() : sessions()), null];
   const form = (
     <form action="/">
-      <input name="q" placeholder="terms (all must match)" value={params.get("q") ?? ""} />
+      <input name="q" placeholder="terms (all must match; a|b for either)" value={params.get("q") ?? ""} />
       <input name="project" placeholder="project (e.g. acme/widgets)" value={params.get("project") ?? ""} />
       <input name="since" type="date" value={params.get("since") ?? ""} />
       <button>Search</button>

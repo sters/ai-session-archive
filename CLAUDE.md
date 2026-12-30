@@ -36,7 +36,10 @@ bin/ai-session-archive.ts --help
 - `src/db.ts` — schema. `messages_fts` is an external-content FTS5 table with the trigram tokenizer, kept in sync by
   triggers, so Japanese matches by substring.
 - `src/query.ts` — message search with `LIKE` on the FTS table (served by the trigram index for terms of three or more
-  characters), session listing, and session detail.
+  characters), session listing, and session detail. A term's `|` alternatives are looked up one `LIKE` each; synonyms
+  are left to the caller (the skill asks Claude for them), so there is no dictionary or embedding here. The web pages
+  bundle this file, so it must not import anything that needs Bun.
+- `src/show.ts` — the lines `show` prints for a session, and `hitLines`, which `search` uses to name the lines of a hit.
 - `src/calendar.ts` — splits sessions into calendar blocks from `records` (active turns, tokens, cost split, changed
   lines, PRs), falling back to `messages` for sessions archived before `records` existed. Parsed sessions are cached in
   memory and re-parsed when their `imported_bytes` change.

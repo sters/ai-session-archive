@@ -219,6 +219,10 @@ test("searchSummaries returns the matching lines of the project's sections, newe
     "day",
     "week",
   ]);
+  expect(searchSummaries(db, ["missing|PIPELINE", "deploy"], { limit: 10 }).map((h) => h.lines)).toEqual([
+    "2: - deploy pipeline",
+  ]);
+  expect(listSummaries(db, { terms: ["missing|pipeline"], limit: 10 }).map((s) => s.start)).toEqual(["2026-09-28"]);
   expect(getSummary(db, "week", "2026-09-28")).toContain("deploy pipeline");
   expect(hits("acme/widgets").map((h) => [h.from, h.to])).toEqual([
     [2, 9],

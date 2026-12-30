@@ -46,6 +46,7 @@ claude plugin update ai-session-archive@ai-session-archive
 ```bash
 ai-session-archive sync        # import new lines (incremental)
 ai-session-archive search 注文履歴 OrderItems --since 2026-10-01
+ai-session-archive search 'login|ログイン|auth' 'timeout|タイムアウト'
 ai-session-archive sessions --project my-app
 ai-session-archive show <session-id>
 ai-session-archive summarize   # write day, week and month summaries with `claude -p`
@@ -75,7 +76,11 @@ too with `--agents`) and the sections of stored summaries containing every term.
 day of its period and shows only the lines holding a term, numbered as in the whole summary. Messages are limited by
 `--limit` and to 3 per session, followed by how many more the session has; a prompt is shown from its start. Summary
 sections are limited to 10; with `--project`, they are those under a heading naming the project.
-Terms of one or two characters still match, but are not served by the trigram index and scan the whole table.
+A term can list alternatives separated by `|` (quote it in a shell), any of which may match: the second search above
+finds messages with one of the first three words and one of the last two. The web pages take the same form.
+A message is followed by the lines of `show <session-id>` it is on and the line of the match, so
+`show <session-id> --lines <from>-<to>` opens just that part.
+Terms (or alternatives) of one or two characters still match, but are not served by the trigram index and scan the whole table.
 
 `sessions` lists the most recently active sessions first, with their time span and prompt count. `show` prints a
 session, or a summary named `<period>/<start>`, with numbered lines; `--lines <from>-<to>` keeps part of it, `--project`

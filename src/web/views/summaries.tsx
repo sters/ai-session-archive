@@ -160,7 +160,7 @@ export const summaries: View = async (params, signal) => {
       <div class="page summaries">
         <form action="/summaries">
           {select}
-          <input name="q" placeholder="terms (all must match)" value={params.get("q") ?? ""} />
+          <input name="q" placeholder="terms (all must match; a|b for either)" value={params.get("q") ?? ""} />
           <input name="since" type="date" value={params.get("since") ?? ""} />
           <button>Show</button>
         </form>

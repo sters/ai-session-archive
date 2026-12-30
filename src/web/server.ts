@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { eventsBetween, type Calendar } from "../calendar";
-import { getSession, listSessions, search, snippet, type Filter } from "../query";
+import { getSession, listSessions, parseTerms, search, snippet, type Filter } from "../query";
 import { listSummaries, type Period } from "../summary";
 import index from "./index.html";
 
@@ -45,7 +45,7 @@ export function serve(db: Database, port: number, calendar: Calendar) {
       ),
       "/api/search": loopbackOnly((req) => {
         const p = new URL(req.url).searchParams;
-        const terms = (p.get("q") ?? "").split(/\s+/).filter(Boolean);
+        const terms = parseTerms(p.get("q") ?? "");
         if (terms.length === 0) return Response.json([]);
         return Response.json(search(db, terms, filter(p, 100)).map((h) => ({ ...h, text: snippet(h.text, terms) })));
       }),
@@ -56,7 +56,7 @@ export function serve(db: Database, port: number, calendar: Calendar) {
           listSummaries(db, {
             period: ["day", "week", "month"].includes(period ?? "") ? (period as Period) : undefined,
             since: p.get("since") || undefined,
-            terms: (p.get("q") ?? "").split(/\s+/).filter(Boolean),
+            terms: parseTerms(p.get("q") ?? ""),
             limit: Number(p.get("limit")) || 60,
           }),
         );
