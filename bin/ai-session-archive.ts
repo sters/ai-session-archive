@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Calendar } from "../src/calendar";
 import { openDb } from "../src/db";
+import { addDays, parseDay } from "../src/date";
 import { getSession, isRole, listSessions, local, matchesRole, search, snippet } from "../src/query";
 import {
   claudeGenerate,
@@ -14,9 +15,9 @@ import {
   searchSummaries,
   summarize,
   writeStats,
-  type Period,
+  isPeriod,
 } from "../src/summary";
-import { headerLines, hitLines, messageLines, subagentLines, type HitLines } from "../src/show";
+import { headerLines, hitLines, messageLines, subagentLines, type HitLines, type Shown } from "../src/show";
 import { sync } from "../src/sync";
 import { statsLine } from "../src/totals";
 import { serve } from "../src/web/server";
@@ -89,10 +90,14 @@ const dbPath = process.env.AI_SESSION_ARCHIVE_DB ?? join(homedir(), ".local/shar
 const projectsDir = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 const db = openDb(dbPath);
 
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
 const roles = values.role?.split(",").map((r) => r.trim());
 if (roles && !roles.every(isRole)) {
-  console.error("--role takes a comma-separated list of user, assistant, tool and tool:<name>");
-  process.exit(1);
+  fail("--role takes a comma-separated list of user, assistant, tool and tool:<name>");
 }
 const since = values.since ? new Date(`${values.since}T00:00:00`).toISOString() : undefined;
 const filter = (defaultLimit: number) => ({
@@ -132,6 +137,163 @@ const printNone = (what: string) =>
     `no ${what} found${values.project ? ` in ${values.project}; drop --project to search every project` : ""}`,
   );
 
+const SEARCH_LIMIT = 30;
+const SUMMARY_HITS = 10;
+// How many of a session's hits `search` shows; the last of them is followed by how many more were found.
+const PER_SESSION = 3;
+
+// Messages and summary sections are limited apart, since a day's messages would otherwise crowd out every summary.
+function printSearch(terms: string[]) {
+  const f = filter(SEARCH_LIMIT);
+  const searched = f.limit * 10;
+  const messages = search(db, terms, { ...f, limit: searched });
+  const bySession = Map.groupBy(messages, (h) => h.id);
+  const newest = new Map([...bySession].map(([id, hits]) => [id, hits.slice(0, PER_SESSION)]));
+  const candidates = messages.filter((h) => newest.get(h.id)!.includes(h));
+  const kept = candidates.slice(0, f.limit);
+
+  const lines = new Map<number, HitLines>();
+  for (const id of new Set(kept.map((h) => h.id))) {
+    for (const [message, l] of hitLines(getSession(db, id), kept, terms)) lines.set(message, l);
+  }
+  const messageHits = kept.map((h) => {
+    const l = lines.get(h.message)!;
+    const cwd = f.project ? "" : `  ${h.cwd ?? "-"}`;
+    const who = h.role === "tool" ? `tool:${h.tool}` : h.role;
+    const more = bySession.get(h.id)!.length - PER_SESSION;
+    const isLast = newest.get(h.id)![PER_SESSION - 1] === h;
+    const out = [
+      `${local(h.ts)}  ${h.id} (lines ${l.from}-${l.to}, match at ${l.match})${cwd}`,
+      `  ${who}: ${snippet(h.text, terms, h.role === "user")}`,
+      ...(isLast && more > 0 ? [`  (+${more} more in this session)`] : []),
+    ];
+    return { at: h.ts ?? "", out: out.join("\n") };
+  });
+
+  const summaryLimit = Math.min(f.limit, SUMMARY_HITS);
+  const summaryHits = searchSummaries(db, terms, { project: f.project, since: values.since, limit: summaryLimit }).map(
+    (s) => ({
+      // The end of the period's last day, which places the summary before the messages it covers.
+      at: new Date(parseDay(addDays(s.lastDay, 1)).getTime() - 1).toISOString(),
+      out: `${s.lastDay}        summary ${s.period}/${s.start} (lines ${s.from}-${s.to})\n${s.lines.replace(/^/gm, "  ")}`,
+    }),
+  );
+
+  const hits = [...messageHits, ...summaryHits].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  for (const h of hits) console.log(h.out);
+  if (hits.length === 0) printNone("matches");
+  if (candidates.length > f.limit || messages.length === searched) {
+    console.log("(older messages may be left out: add a term or raise --limit)");
+  }
+  if (summaryHits.length > 0 && summaryHits.length === summaryLimit) {
+    console.log("(older summary sections may be left out: add a term)");
+  }
+}
+
+function printSessions() {
+  const listed = listSessions(db, filter(50));
+  if (listed.length === 0) printNone("sessions");
+  for (const s of listed) {
+    const prompts = `${s.prompts} prompt${s.prompts === 1 ? "" : "s"}`;
+    const title = s.title ?? (s.first_prompt ? snippet(s.first_prompt, [], true) : "");
+    console.log(`${local(s.first_ts)} - ${local(s.last_ts)}  ${s.id}  ${prompts}  ${s.cwd ?? "-"}  ${title}`);
+  }
+}
+
+// The lines of `show`. Those left out by --project or --role are undefined, so the rest keep their numbers.
+type Lines = (string | undefined)[];
+
+// The first and last line that --lines asks for, counted from 1.
+function lineRange(): [number, number] {
+  if (values.lines === undefined) return [1, Infinity];
+  const m = values.lines.match(/^(\d+)(-(\d*))?$/);
+  if (!m) fail("--lines must be <n>, <from>-<to> or <from>-");
+  const from = Number(m[1]);
+  if (!m[2]) return [from, from];
+  return [from, m[3] ? Number(m[3]) : Infinity];
+}
+
+function summaryLines(text: string): Lines {
+  const lines = text.split("\n");
+  const out: Lines = lines.map(() => undefined);
+  for (const [from, to] of sections(lines, values.project)) {
+    for (let i = from; i < to; i++) out[i] = lines[i];
+  }
+  return out;
+}
+
+// A session's messages under --role. --limit keeps the first messages shown, a prompt sent again unchanged is left
+// out, and the summary Claude Code writes when it compacts a conversation, which is stored as a user message, is
+// replaced by where to read it. `before` is how many lines come before the messages.
+function roleLines(messages: Shown["messages"], shownRoles: string[], before: number): Lines {
+  const limit = values.limit ? Number(values.limit) : Infinity;
+  const out: Lines = [];
+  let count = 0;
+  let previous: string | undefined;
+  for (const m of messages) {
+    const lines: Lines = messageLines(m);
+    const repeated = m.role === "user" && m.text === previous;
+    if (m.role === "user") previous = m.text;
+    const shown = matchesRole(shownRoles, m) && !repeated;
+    if (shown) count++;
+    if (!shown || count > limit) {
+      lines.fill(undefined);
+    } else if (m.text.startsWith("This session is being continued from a previous conversation")) {
+      const start = before + out.length;
+      lines.fill(undefined, 1);
+      lines[1] = `(summary of the earlier conversation, written when it was compacted: lines ${start + 2}-${start + lines.length - 1}, shown without --role)`;
+    }
+    out.push(...lines);
+  }
+  return out;
+}
+
+function sessionLines(found: Shown[]): Lines {
+  let out: Lines = [];
+  for (const s of found) {
+    out.push(...headerLines(s));
+    // Joined with concat, as a long session has more lines than a call takes arguments.
+    out = roles
+      ? out.concat(roleLines(s.messages, roles, out.length))
+      : out.concat(s.messages.flatMap(messageLines), subagentLines(s));
+  }
+  return out;
+}
+
+// `id` is a session id, or a summary as `search` names it: day/2026-10-01.
+function linesOf(id: string): Lines {
+  const [, period, start] = id.match(/^(day|week|month)\/(\d{4}-\d{2}-\d{2})$/) ?? [];
+  if (isPeriod(period)) return summaryLines(getSummary(db, period, start!) ?? fail(`no summary ${id}`));
+  const found = id ? getSession(db, id) : [];
+  if (found.length === 0) fail(`no session ${id}`);
+  return sessionLines(found);
+}
+
+function printShow(id: string) {
+  const [from, to] = lineRange();
+  const lines = linesOf(id);
+  let printed = 0;
+  for (let i = from; i <= Math.min(to, lines.length); i++) {
+    if (lines[i - 1] === undefined) continue;
+    console.log(`${i}: ${lines[i - 1]}`);
+    printed++;
+  }
+  if (printed < lines.length) console.log(`(${lines.length} lines)`);
+}
+
+function printSummaries(terms: string[]) {
+  const { period } = values;
+  if (period !== undefined && !isPeriod(period)) fail("--period must be day, week or month");
+  const limit = values.limit ? Number(values.limit) : 10;
+  const found = listSummaries(db, { period, since: values.since, terms, limit });
+  if (found.length === 0) console.log("no summaries found");
+  for (const s of found) {
+    console.log(`# ${s.period} ${s.start}`);
+    if (s.stats) console.log(statsLine(s.stats));
+    console.log(`\n${s.text ?? "(not summarized yet)"}\n`);
+  }
+}
+
 switch (command) {
   case "sync": {
     const r = await sync(db, projectsDir);
@@ -140,165 +302,25 @@ switch (command) {
     if (values.summarize) printWritten(await summarizeNow());
     break;
   }
-  case "search": {
-    if (args.length === 0) {
-      console.error("search needs at least one term");
-      process.exit(1);
-    }
-    const f = filter(30);
-    // Messages and summary sections are limited apart, since a day's messages would otherwise crowd out every
-    // summary. A summary is placed at the end of its period's last day, before the messages it covers. A session
-    // shows its newest PER_SESSION hits, the last of them followed by how many more were found.
-    const PER_SESSION = 3;
-    const messages = search(db, args, { ...f, limit: f.limit * 10 });
-    const found = new Map<string, number>();
-    for (const h of messages) found.set(h.id, (found.get(h.id) ?? 0) + 1);
-    const shown = new Map<string, number>();
-    const perSession = messages.filter((h) => {
-      const n = (shown.get(h.id) ?? 0) + 1;
-      shown.set(h.id, n);
-      return n <= PER_SESSION;
-    });
-    const kept = perSession.slice(0, f.limit);
-    const lines = new Map<number, HitLines>();
-    for (const id of new Set(kept.map((h) => h.id)))
-      for (const [message, l] of hitLines(getSession(db, id), kept, args)) lines.set(message, l);
-    shown.clear();
-    const hits = [
-      ...kept.map((h) => {
-        const who = h.role === "tool" ? `tool:${h.tool}` : h.role;
-        const n = (shown.get(h.id) ?? 0) + 1;
-        shown.set(h.id, n);
-        const more =
-          n === PER_SESSION && found.get(h.id)! > n ? `\n  (+${found.get(h.id)! - n} more in this session)` : "";
-        const where = f.project ? "" : `  ${h.cwd ?? "-"}`;
-        const l = lines.get(h.message)!;
-        const at = `(lines ${l.from}-${l.to}, match at ${l.match})`;
-        const out = `${local(h.ts)}  ${h.id} ${at}${where}\n  ${who}: ${snippet(h.text, args, h.role === "user")}${more}`;
-        return { at: h.ts ?? "", out };
-      }),
-      ...searchSummaries(db, args, { project: f.project, since: values.since, limit: Math.min(f.limit, 10) }).map(
-        (s) => {
-          const [y = 0, m = 1, d = 1] = s.lastDay.split("-").map(Number);
-          const out = `${s.lastDay}        summary ${s.period}/${s.start} (lines ${s.from}-${s.to})\n${s.lines.replace(/^/gm, "  ")}`;
-          return { at: new Date(new Date(y, m - 1, d + 1).getTime() - 1).toISOString(), out };
-        },
-      ),
-    ];
-    hits.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    for (const h of hits) console.log(h.out);
-    if (hits.length === 0) printNone("matches");
-    if (perSession.length > f.limit || messages.length === f.limit * 10)
-      console.log("(older messages may be left out: add a term or raise --limit)");
-    if (hits.length > kept.length && hits.length - kept.length === Math.min(f.limit, 10))
-      console.log("(older summary sections may be left out: add a term)");
+  case "search":
+    if (args.length === 0) fail("search needs at least one term");
+    printSearch(args);
     break;
-  }
-  case "sessions": {
-    const listed = listSessions(db, filter(50));
-    if (listed.length === 0) printNone("sessions");
-    for (const s of listed) {
-      const prompts = `${s.prompts} prompt${s.prompts === 1 ? "" : "s"}`;
-      const title = s.title ?? (s.first_prompt ? snippet(s.first_prompt, [], true) : "");
-      console.log(`${local(s.first_ts)} - ${local(s.last_ts)}  ${s.id}  ${prompts}  ${s.cwd ?? "-"}  ${title}`);
-    }
+  case "sessions":
+    printSessions();
     break;
-  }
-  case "show": {
-    const id = args[0];
-    const range = values.lines?.match(/^(\d+)(-(\d*))?$/);
-    if (values.lines !== undefined && !range) {
-      console.error("--lines must be <n>, <from>-<to> or <from>-");
-      process.exit(1);
-    }
-    const from = range ? Number(range[1]) : 1;
-    const to = range?.[3] ? Number(range[3]) : range?.[2] || !range ? Infinity : from;
-    // Lines left out by --project or --role are undefined, so the rest keep their numbers.
-    const out: (string | undefined)[] = [];
-    const ref = id?.match(/^(day|week|month)\/(\d{4}-\d{2}-\d{2})$/);
-    if (ref) {
-      const text = getSummary(db, ref[1] as Period, ref[2]!);
-      if (text === undefined) {
-        console.error(`no summary ${id}`);
-        process.exit(1);
-      }
-      const lines = text.split("\n");
-      const kept = new Set(sections(lines, values.project).flatMap(([a, b]) => lines.slice(a, b).map((_, i) => a + i)));
-      out.push(...lines.map((l, i) => (kept.has(i) ? l : undefined)));
-    } else {
-      const found = id ? getSession(db, id) : [];
-      if (found.length === 0) {
-        console.error(`no session ${id ?? ""}`);
-        process.exit(1);
-      }
-      for (const s of found) {
-        out.push(...headerLines(s));
-        // Under --role, --limit keeps the first messages shown, a prompt sent again unchanged is left out, and the
-        // summary Claude Code writes when it compacts a conversation, which is stored as a user message, is
-        // replaced by where to read it.
-        let count = 0;
-        let previous: string | undefined;
-        for (const m of s.messages) {
-          const lines: (string | undefined)[] = messageLines(m);
-          if (roles) {
-            const repeated = m.role === "user" && m.text === previous;
-            if (m.role === "user") previous = m.text;
-            const shown = matchesRole(roles, m) && !repeated;
-            if (shown) count++;
-            if (!shown || (values.limit && count > Number(values.limit))) {
-              out.push(...lines.map(() => undefined));
-              continue;
-            }
-            if (m.text.startsWith("This session is being continued from a previous conversation")) {
-              const [first, last] = [out.length + 2, out.length + lines.length - 1];
-              lines.fill(undefined, 1);
-              lines[1] = `(summary of the earlier conversation, written when it was compacted: lines ${first}-${last}, shown without --role)`;
-            }
-          }
-          out.push(...lines);
-        }
-        if (!roles) out.push(...subagentLines(s));
-      }
-    }
-    let printed = 0;
-    for (let i = from; i <= Math.min(to, out.length); i++) {
-      if (out[i - 1] === undefined) continue;
-      console.log(`${i}: ${out[i - 1]}`);
-      printed++;
-    }
-    if (printed < out.length) console.log(`(${out.length} lines)`);
+  case "show":
+    printShow(args[0] ?? "");
     break;
-  }
-  case "summarize": {
+  case "summarize":
     printWritten(await summarizeNow());
     break;
-  }
-  case "summaries": {
-    const period = values.period;
-    if (period !== undefined && !["day", "week", "month"].includes(period)) {
-      console.error("--period must be day, week or month");
-      process.exit(1);
-    }
-    const found = listSummaries(db, {
-      period: period as Period | undefined,
-      since: values.since,
-      terms: args,
-      limit: values.limit ? Number(values.limit) : 10,
-    });
-    if (found.length === 0) console.log("no summaries found");
-    for (const s of found) {
-      console.log(`# ${s.period} ${s.start}`);
-      if (s.stats) console.log(statsLine(s.stats));
-      console.log(`\n${s.text ?? "(not summarized yet)"}\n`);
-    }
+  case "summaries":
+    printSummaries(args);
     break;
-  }
-  case "web": {
-    const server = serve(db, Number(values.port ?? 7357), calendar);
-    console.log(`listening on ${server.url}`);
+  case "web":
+    console.log(`listening on ${serve(db, Number(values.port ?? 7357), calendar).url}`);
     break;
-  }
   default:
-    console.error(`unknown command: ${command}\n\n${USAGE}`);
-    process.exit(1);
+    fail(`unknown command: ${command}\n\n${USAGE}`);
 }

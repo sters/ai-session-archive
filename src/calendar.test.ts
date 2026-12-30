@@ -254,3 +254,28 @@ test("a session whose transcript was deleted is marked so", async () => {
     "gone#0": true,
   });
 });
+
+test("sessionsOf gives what sessions gives for one id", () => {
+  const db = openDb(":memory:");
+  db.run(
+    `INSERT INTO sessions (id, parent_id, file_path, project_dir, imported_bytes, import_version) VALUES
+       ('priced', NULL, '1', 'p', 10, 1), ('unpriced', NULL, '2', 'p', 10, 1), ('sub', 'priced', '3', 'p', 10, 1)`,
+  );
+  const add = db.query("INSERT INTO records (session, data) VALUES (?, ?)");
+  const reply = (id: string) => ({
+    type: "assistant",
+    timestamp: "2026-10-01T10:00:00Z",
+    message: { id, model: "opus", usage: { output_tokens: 10 }, content: [] },
+  });
+  add.run(1, JSON.stringify(reply("m1")));
+  add.run(1, JSON.stringify({ type: "cost-state", modelUsage: { opus: { costUSD: 2 } } }));
+  add.run(2, JSON.stringify(reply("m2")));
+  add.run(3, JSON.stringify(reply("m3")));
+
+  const all = new Calendar(db, HOUR).sessions();
+  expect(all.map((s) => s.id)).toEqual(["priced", "unpriced"]);
+  // The subagent's reply doubles the tokens that the 2 dollars paid for.
+  expect(all[1]).toMatchObject({ costEstimated: true, blocks: [{ costUSD: 1 }] });
+  for (const s of all) expect(new Calendar(db, HOUR).sessionsOf(s.id)).toEqual([s]);
+  expect(new Calendar(db, HOUR).sessionsOf("sub")).toEqual([]);
+});
