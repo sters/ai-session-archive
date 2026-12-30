@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { eventsBetween, type Calendar } from "../calendar";
 import { getSession, listSessions, parseTerms, search, snippet, type Filter } from "../query";
-import { listSummaries, type Period } from "../summary";
+import { isPeriod, listSummaries } from "../summary";
 import index from "./index.html";
 
 function filter(p: URLSearchParams, defaultLimit: number): Filter {
@@ -54,7 +54,7 @@ export function serve(db: Database, port: number, calendar: Calendar) {
         const period = p.get("period");
         return Response.json(
           listSummaries(db, {
-            period: ["day", "week", "month"].includes(period ?? "") ? (period as Period) : undefined,
+            period: isPeriod(period) ? period : undefined,
             since: p.get("since") || undefined,
             terms: parseTerms(p.get("q") ?? ""),
             limit: Number(p.get("limit")) || 60,
@@ -62,10 +62,9 @@ export function serve(db: Database, port: number, calendar: Calendar) {
         );
       }),
       "/api/sessions/:id": loopbackOnly((req) => Response.json(getSession(db, req.params.id))),
-      "/api/sessions/:id/events": loopbackOnly(async (req) => {
-        const sessions = calendar.sessions().filter((s) => s.id === req.params.id);
-        return Response.json(await eventsBetween(sessions, -Infinity, Infinity));
-      }),
+      "/api/sessions/:id/events": loopbackOnly(async (req) =>
+        Response.json(await eventsBetween(calendar.sessionsOf(req.params.id), -Infinity, Infinity)),
+      ),
       "/api/events": loopbackOnly(async (req) => {
         const p = new URL(req.url).searchParams;
         const start = parseTime(p.get("start"));

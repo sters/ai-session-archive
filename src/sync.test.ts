@@ -196,6 +196,32 @@ test("--project matches whole path segments of any cwd a session was in", async 
   expect(listSessions(db, { project: "acme/widgets", limit: 10 }).map((s) => s.id)).toEqual(["moved", "direct"]);
 });
 
+test("search combines plain terms, alternatives and a project", async () => {
+  dir = mkdtempSync(join(tmpdir(), "csa-"));
+  const session = (id: string, cwd: string, texts: string[]) =>
+    Bun.write(
+      join(dir, "-ws", `${id}.jsonl`),
+      texts
+        .map((content, i) =>
+          line({ sessionId: id, cwd, type: "user", timestamp: `2026-10-01T00:00:0${i}Z`, message: { content } }),
+        )
+        .join(""),
+    );
+  await session("a", "/src/acme/widgets", ["login cache", "login query", "login only", "cache only"]);
+  await session("b", "/src/my-app", ["login cache"]);
+  const db = openDb(":memory:");
+  await sync(db, dir);
+
+  const texts = (terms: string[], project?: string) =>
+    search(db, terms, { project, limit: 10 })
+      .map((h) => `${h.id}: ${h.text}`)
+      .sort();
+  expect(texts(["cache|query", "login"])).toEqual(["a: login cache", "a: login query", "b: login cache"]);
+  expect(texts(["login", "cache"])).toEqual(["a: login cache", "b: login cache"]);
+  expect(texts(["login", "cache|query"], "acme/widgets")).toEqual(["a: login cache", "a: login query"]);
+  expect(texts(["login"], "no/such")).toEqual([]);
+});
+
 test("userText keeps what the user typed and drops what Claude Code wrote into user lines", () => {
   expect(userText("fix the orders page")).toBe("fix the orders page");
   expect(userText("<task-notification>\n<task-id>x</task-id>\n</task-notification>")).toBeNull();

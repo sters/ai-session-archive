@@ -33,16 +33,20 @@ bin/ai-session-archive.ts --help
   imported again. Transcript lines are untrusted input: every field is type-checked before use.
   `strip` also stores each metadata-bearing line in `records`, with text, tool input and tool output removed. Bump
   `IMPORT_VERSION` when what is stored changes; sessions below it are imported again while their transcript exists.
+- `src/date.ts` — local dates as `YYYY-MM-DD` strings, used by the CLI, the summaries and the web pages.
 - `src/db.ts` — schema. `messages_fts` is an external-content FTS5 table with the trigram tokenizer, kept in sync by
   triggers, so Japanese matches by substring.
 - `src/query.ts` — message search with `LIKE` on the FTS table (served by the trigram index for terms of three or more
   characters), session listing, and session detail. A term's `|` alternatives are looked up one `LIKE` each; synonyms
   are left to the caller (the skill asks Claude for them), so there is no dictionary or embedding here. The web pages
-  bundle this file, so it must not import anything that needs Bun.
+  bundle this file, so it must not import anything that needs Bun. `search` reads the FTS table, and `inProject` the
+  records, in `IN (SELECT …)` subqueries that run once; written as a join or a correlated condition, SQLite repeats
+  them per message, which takes minutes on a large archive.
 - `src/show.ts` — the lines `show` prints for a session, and `hitLines`, which `search` uses to name the lines of a hit.
 - `src/calendar.ts` — splits sessions into calendar blocks from `records` (active turns, tokens, cost split, changed
   lines, PRs), falling back to `messages` for sessions archived before `records` existed. Parsed sessions are cached in
-  memory and re-parsed when their `imported_bytes` change.
+  memory and re-parsed when their `imported_bytes` change. `sessionsOf` parses only one id's sessions, which is what
+  keeps the session page from waiting for the whole archive.
 - `src/summary.ts` — `summarize`, `summaries`, and the summary sections that `search` lists among its message hits. Writes day summaries from `messages` and the PRs in `records`, and week and month summaries
   from the day summaries, into `summaries` by running `claude -p` with hooks off. A day's sessions are written to a
   temp directory (`index.md` and `sessions/<id>.md`) that the model reads with Read, Grep and Glob under `--restricted`,
@@ -61,9 +65,13 @@ bin/ai-session-archive.ts --help
   routes by path to a view in `views/`, intercepts same-origin links and form submits with the History API, and
   restores each history entry's scroll. A view is a `View` from `h.tsx`: it fetches with the `AbortSignal` it is
   given, which aborts when the app leaves the view, so that is also where a view stops its timers and listeners.
+  `views/calendar.tsx` wires FullCalendar (`fullcalendar.tsx`) to the sidebar; `calendar-list.tsx` is its endless list,
+  `calendar-events.ts` the filters and the conversion of blocks to drawn events, and `detail.tsx` the pane that
+  `views/session.tsx` shows too. A filter change redraws the events already fetched; only a new range and the
+  once-a-minute refresh ask the server.
   Views build DOM nodes with `h()` (`h.tsx`; `onX` function props become listeners), so there is no React.
   `views/summaries.tsx` renders summary Markdown to DOM nodes, never `innerHTML`, since the text comes from
-  transcripts. The one client library is FullCalendar, which `views/calendar.tsx` loads from jsDelivr the first time
+  transcripts. The one client library is FullCalendar, which `fullcalendar.tsx` loads from jsDelivr the first time
   the calendar is opened.
 - `skills/session-archive/SKILL.md` and `.claude-plugin/` — the plugin. tagpr bumps the version in both
   `package.json` and `.claude-plugin/plugin.json`. The `publish` job in `.github/workflows/tagpr.yaml` attaches

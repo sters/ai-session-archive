@@ -30,6 +30,7 @@
         --fc-button-hover-border-color: var(--line);
         --fc-button-active-bg-color: #e8ebfb;
         --fc-button-active-border-color: #c5cdf5;
+        --header-height: 43px;
         --mono: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
         color-scheme: light;
       }
@@ -82,7 +83,6 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        container-type: size;
       }
       .view {
         height: 100%;
@@ -120,7 +120,9 @@
         display: flex;
         align-items: center;
         gap: 1rem;
-        padding: 0.5rem 1rem;
+        flex: none;
+        height: var(--header-height);
+        padding: 0 1rem;
         border-bottom: 1px solid var(--line);
         background: var(--panel);
       }
@@ -636,7 +638,7 @@
       .session-view > .detail {
         position: sticky;
         top: 0;
-        height: 100cqh;
+        height: calc(100vh - var(--header-height));
         box-sizing: border-box;
         overflow-y: auto;
         font-size: 13px;

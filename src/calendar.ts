@@ -180,6 +180,14 @@ function prompt(l: Rec): string | null {
   return ["", "typed", "queued", "sdk"].includes(str(l.promptSource)) ? text : null;
 }
 
+// The input field that names the file each editing tool changes.
+const FILE_FIELD: Record<string, string> = {
+  Edit: "file_path",
+  MultiEdit: "file_path",
+  Write: "file_path",
+  NotebookEdit: "notebook_path",
+};
+
 function toolUses(content: unknown): { tools: string[]; files: string[] } {
   const tools: string[] = [];
   const files: string[] = [];
@@ -188,12 +196,8 @@ function toolUses(content: unknown): { tools: string[]; files: string[] } {
     const name = str(part?.name);
     if (part?.type !== "tool_use" || !name) continue;
     tools.push(name);
-    const input = obj(part.input);
-    const file = ["Edit", "MultiEdit", "Write"].includes(name)
-      ? str(input?.file_path)
-      : name === "NotebookEdit"
-        ? str(input?.notebook_path)
-        : "";
+    const field = Object.hasOwn(FILE_FIELD, name) ? FILE_FIELD[name]! : "";
+    const file = str(obj(part.input)?.[field]);
     if (file) files.push(file);
   }
   return { tools, files };
@@ -607,11 +611,16 @@ type SessionMeta = {
   imported_bytes: number;
   import_version: number;
 };
+// A response can appear in several subagent transcripts; reading them in path order makes the one whose usage counts
+// deterministic.
+const SESSION_META = `SELECT rowid, id, parent_id, cwd, git_branch, title, file_path, imported_bytes, import_version
+  FROM sessions`;
+type CacheEntry = { key: string; session: CalendarSession };
 
 // Keeps the parsed sessions between requests and re-parses only those whose main or subagent
 // transcripts were imported further since. Parsed sessions are held in memory, all at once.
 export class Calendar {
-  private cache = new Map<number, { key: string; session: CalendarSession }>();
+  private cache = new Map<number, CacheEntry>();
 
   constructor(
     private db: Database,
@@ -619,27 +628,37 @@ export class Calendar {
   ) {}
 
   sessions(): CalendarSession[] {
-    const rows = this.db
-      .query<SessionMeta, []>(
-        // A response can appear in several subagent transcripts; reading them in path order makes the
-        // one whose usage counts deterministic.
-        "SELECT rowid, id, parent_id, cwd, git_branch, title, file_path, imported_bytes, import_version FROM sessions ORDER BY file_path",
-      )
-      .all();
-    const subs = new Map<string, SessionMeta[]>();
-    for (const r of rows) if (r.parent_id) subs.set(r.parent_id, [...(subs.get(r.parent_id) ?? []), r]);
-    const next = new Map<number, { key: string; session: CalendarSession }>();
-    for (const r of rows) {
-      if (r.parent_id) continue;
-      const mine = subs.get(r.id) ?? [];
-      const key = [r, ...mine].map((x) => `${x.rowid}:${x.imported_bytes}:${x.import_version}`).join(",");
-      const hit = this.cache.get(r.rowid);
-      next.set(r.rowid, hit?.key === key ? hit : { key, session: this.load(r, mine) });
-    }
-    this.cache = next;
-    const sessions = [...next.values()].map((e) => e.session);
+    const rows = this.db.query<SessionMeta, []>(`${SESSION_META} ORDER BY file_path`).all();
+    const subagents = Map.groupBy(rows, (r) => r.parent_id);
+    // Built anew so that sessions no longer in the database leave the cache.
+    this.cache = new Map((subagents.get(null) ?? []).map((r) => [r.rowid, this.cached(r, subagents.get(r.id) ?? [])]));
+    const sessions = [...this.cache.values()].map((e) => e.session);
     const prices = pricePerWeight(sessions);
     return sessions.map((s) => (s.usage ? s : estimateCost(s, prices)));
+  }
+
+  // The main sessions stored under one id. Only those are parsed, unless the cost of one has to be estimated, which
+  // takes the prices seen in every session.
+  sessionsOf(id: string): CalendarSession[] {
+    const rows = this.db
+      .query<SessionMeta, [string]>(`${SESSION_META} WHERE id = ? AND parent_id IS NULL ORDER BY file_path`)
+      .all(id);
+    if (rows.length === 0) return [];
+    const subagents = this.db
+      .query<SessionMeta, [string]>(`${SESSION_META} WHERE parent_id = ? ORDER BY file_path`)
+      .all(id);
+    const sessions = rows.map((r) => {
+      const entry = this.cached(r, subagents);
+      this.cache.set(r.rowid, entry);
+      return entry.session;
+    });
+    return sessions.every((s) => s.usage) ? sessions : this.sessions().filter((s) => s.id === id);
+  }
+
+  private cached(r: SessionMeta, subagents: SessionMeta[]): CacheEntry {
+    const key = [r, ...subagents].map((x) => `${x.rowid}:${x.imported_bytes}:${x.import_version}`).join(",");
+    const hit = this.cache.get(r.rowid);
+    return hit?.key === key ? hit : { key, session: this.load(r, subagents) };
   }
 
   private load(r: SessionMeta, subagents: SessionMeta[]): CalendarSession {

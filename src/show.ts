@@ -3,7 +3,7 @@ import { TOOL_INPUT_LIMIT } from "./sync";
 
 // The lines `show` prints for a session. `search` counts them to name the lines a hit is on, so both take them
 // from here. Kept out of query.ts, which the web pages bundle, because sync.ts needs Bun.
-type Shown = ReturnType<typeof getSession>[number];
+export type Shown = ReturnType<typeof getSession>[number];
 
 export const headerLines = ({ session: s }: Shown): string[] => [
   `# ${s.title ?? s.description ?? s.id}`,

@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { dayKey, hourMinute } from "./date";
 
 const SNIPPET_RADIUS = 80;
 
@@ -11,14 +12,17 @@ export const isRole = (r: string) => /^(user|assistant|tool(:.+)?)$/.test(r);
 export const matchesRole = (roles: string[], m: { role: string; tool: string | null }) =>
   roles.some((r) => r === m.role || (m.role === "tool" && r === `tool:${m.tool}`));
 
+// A condition that `rowid`, a session's row id, is of a session in the project, and its parameters. It is a
+// subquery of its own, so that SQLite evaluates it once per session and not once per message found.
+//
 // Keeps the sessions that ran in `project` or below it at any point, not only where they started:
 // `project` matches whole path segments of a cwd, so `acme/widgets` matches /src/acme/widgets/api but
 // not /src/acme/widgets-old. A cwd is recorded on the lines where it changes (see `strip` in sync.ts).
-function inProject(alias: string, project: string): [string, string[]] {
+function inProject(rowid: string, project: string): [string, string[]] {
   const segment = `/${project.replace(/^\/+|\/+$/g, "")}/`;
   return [
-    `(instr('/' || ${alias}.cwd || '/', ?) > 0 OR EXISTS (
-       SELECT 1 FROM records r WHERE r.session = ${alias}.rowid
+    `${rowid} IN (SELECT p.rowid FROM sessions p WHERE instr('/' || p.cwd || '/', ?) > 0 OR EXISTS (
+       SELECT 1 FROM records r WHERE r.session = p.rowid AND json_extract(r.data, '$.cwd') IS NOT NULL
          AND instr('/' || json_extract(r.data, '$.cwd') || '/', ?) > 0))`,
     [segment, segment],
   ];
@@ -58,14 +62,20 @@ export type Hit = {
 // `%` and `_` in a term act as LIKE wildcards. The trigram index serves LIKE only
 // without an ESCAPE clause, so they are left unescaped.
 export function search(db: Database, terms: string[], f: Filter): Hit[] {
-  // One lookup per alternative: an OR of LIKEs in this join scans the whole table instead of using the index.
+  // The index is read only in subqueries on their own, each evaluated once. Joined to messages_fts instead, SQLite
+  // may look a term up again for every row that another condition lets through.
   const words = terms.map(alternatives);
-  const where = words.map((w) =>
-    w.length === 1
-      ? "messages_fts.text LIKE ?"
-      : `messages_fts.rowid IN (${w.map(() => "SELECT rowid FROM messages_fts WHERE text LIKE ?").join(" UNION ")})`,
-  );
-  const params: (string | number)[] = words.flat().map((w) => `%${w}%`);
+  const plain = words.filter((w) => w.length === 1);
+  const either = words.filter((w) => w.length > 1);
+  const where: string[] = [];
+  if (plain.length) {
+    where.push(`m.id IN (SELECT rowid FROM messages_fts WHERE ${plain.map(() => "text LIKE ?").join(" AND ")})`);
+  }
+  // One lookup per alternative: an OR of LIKEs scans the whole table instead of using the index.
+  for (const w of either) {
+    where.push(`m.id IN (${w.map(() => "SELECT rowid FROM messages_fts WHERE text LIKE ?").join(" UNION ")})`);
+  }
+  const params: (string | number)[] = [...plain, ...either].flat().map((w) => `%${w}%`);
   if (!f.agents) where.push("s.parent_id IS NULL");
   if (f.roles) {
     where.push(
@@ -74,7 +84,7 @@ export function search(db: Database, terms: string[], f: Filter): Hit[] {
     params.push(...f.roles.map((r) => (r.startsWith("tool:") ? r.slice(5) : r)));
   }
   if (f.project) {
-    const [sql, p] = inProject("s", f.project);
+    const [sql, p] = inProject("m.session", f.project);
     where.push(sql);
     params.push(...p);
   }
@@ -86,8 +96,7 @@ export function search(db: Database, terms: string[], f: Filter): Hit[] {
   return db
     .query<Hit, (string | number)[]>(
       `SELECT m.id AS message, m.ts, s.id, s.cwd, m.role, m.tool, m.text
-       FROM messages_fts
-       JOIN messages m ON m.id = messages_fts.rowid
+       FROM messages m
        JOIN sessions s ON s.rowid = m.session
        WHERE ${where.join(" AND ")}
        ORDER BY m.ts DESC
@@ -119,8 +128,7 @@ export function snippet(text: string, terms: string[], fromStart = false): strin
 export function local(ts: string | null): string {
   if (!ts) return "????-??-?? ??:??";
   const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${dayKey(d)} ${hourMinute(d)}`;
 }
 
 export type SessionRow = {
@@ -147,7 +155,7 @@ export function listSessions(db: Database, f: Filter): ListedSession[] {
   const where = ["parent_id IS NULL"];
   const params: (string | number)[] = [];
   if (f.project) {
-    const [sql, p] = inProject("sessions", f.project);
+    const [sql, p] = inProject("sessions.rowid", f.project);
     where.push(sql);
     params.push(...p);
   }

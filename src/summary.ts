@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CalendarSession } from "./calendar";
+import { addDays, dayKey, hourMinute, parseDay } from "./date";
 import { alternatives, matchesTerm } from "./query";
 import { totals, type Totals } from "./totals";
 
@@ -18,6 +19,7 @@ declare global {
 // Only periods that have ended are summarized, so a summary does not go stale as the day goes on.
 
 export type Period = "day" | "week" | "month";
+export const isPeriod = (v: string | null | undefined): v is Period => v === "day" || v === "week" || v === "month";
 // A period with a summary, stats, or both: text is null until the period has ended and been summarized.
 export type Summary = {
   period: Period;
@@ -71,27 +73,13 @@ ${DATA_NOTE}
 Write a summary of the ${period} that lets a future Claude session recall it without reading the daily summaries. Group it by project, and within a project by thread of work rather than by day. Start each project with a level-2 heading holding only its name as in the daily summaries (\`## acme/widgets\`), one heading per project; readers pull out one project's part by that heading, so put everything under a project's heading and use level-2 headings for nothing else. For each thread state what was done and how it stood at the end of the ${period}, the decisions and their reasons, and problems that took real effort. Keep the identifiers (URLs, repositories, PR numbers, ticket keys, file paths) and the session ids that a later lookup would need, and the dates on which things happened when they matter. End each project with what was still open in it.
 ${STYLE}`;
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const parse = (s: string) => {
-  const [y = 0, m = 1, d = 1] = s.split("-").map(Number);
-  return new Date(y, m - 1, d);
+const weekStart = (day: string) => addDays(day, -((parseDay(day).getDay() + 6) % 7));
+const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
+const nextMonth = (day: string) => {
+  const d = parseDay(day);
+  return dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 1));
 };
-const addDays = (s: string, n: number) => {
-  const d = parse(s);
-  d.setDate(d.getDate() + n);
-  return ymd(d);
-};
-const weekStart = (s: string) => addDays(s, -((parse(s).getDay() + 6) % 7));
-const monthStart = (s: string) => `${s.slice(0, 7)}-01`;
-const nextMonth = (s: string) => {
-  const d = parse(s);
-  return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
-};
-const time = (ts: string | null) => {
-  const d = ts ? new Date(ts) : null;
-  return d ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : "??:??";
-};
+const time = (ts: string | null) => (ts ? hourMinute(new Date(ts)) : "??:??");
 
 type DaySession = {
   rowid: number;
@@ -215,7 +203,7 @@ export type SummarizeOptions = {
 // Writes the summary of every ended period that has none yet or whose input has changed since.
 // Returns how many were written.
 export async function summarize(db: Database, generate: Generate, o: SummarizeOptions): Promise<number> {
-  const today = o.today ?? ymd(new Date());
+  const today = o.today ?? dayKey(new Date());
   const since = o.since ?? "";
   let written = 0;
   const save = async (
@@ -359,8 +347,10 @@ export function claudeGenerate(model: string, log?: (line: string) => void): Gen
   };
 }
 
-const periodEnd = (period: Period, start: string) =>
-  period === "day" ? addDays(start, 1) : period === "week" ? addDays(start, 7) : nextMonth(start);
+function periodEnd(period: Period, start: string): string {
+  if (period === "month") return nextMonth(start);
+  return addDays(start, period === "week" ? 7 : 1);
+}
 
 // Replaces period_stats with the totals of every day, week and month that has a block starting or Claude running in it.
 export function writeStats(db: Database, sessions: CalendarSession[]) {
@@ -368,9 +358,9 @@ export function writeStats(db: Database, sessions: CalendarSession[]) {
   const days = new Set<string>();
   for (const { block } of blocks) {
     // A block whose records all lack a time starts at 0.
-    if (block.start > 0) days.add(ymd(new Date(block.start)));
+    if (block.start > 0) days.add(dayKey(new Date(block.start)));
     for (const iv of block.active) {
-      for (let d = ymd(new Date(iv.start)); d <= ymd(new Date(iv.end - 1)); d = addDays(d, 1)) days.add(d);
+      for (let d = dayKey(new Date(iv.start)); d <= dayKey(new Date(iv.end - 1)); d = addDays(d, 1)) days.add(d);
     }
   }
   const periods: [Period, string][] = [
@@ -385,7 +375,7 @@ export function writeStats(db: Database, sessions: CalendarSession[]) {
   db.transaction(() => {
     db.run("DELETE FROM period_stats");
     for (const [period, start] of periods) {
-      const t = totals(blocks, parse(start).getTime(), parse(periodEnd(period, start)).getTime());
+      const t = totals(blocks, parseDay(start).getTime(), parseDay(periodEnd(period, start)).getTime());
       insert.run(
         period,
         start,
